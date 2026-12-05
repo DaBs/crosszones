@@ -1,5 +1,6 @@
 pub mod action;
 pub mod common;
+pub mod geometry;
 pub mod window_rect;
 pub mod window_state;
 
@@ -20,3 +21,6 @@ pub use macos::snap_window;
 
 #[cfg(target_os = "linux")]
 pub use linux::snap_window;
+
+#[cfg(test)]
+mod layout_tests;

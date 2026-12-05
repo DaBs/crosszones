@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import type { Zone } from '@/types/zoneLayout';
 import { ResizeHandle } from '@/features/ZoneLayouts/types';
-import { snapZoneEdges, preventOverlaps } from '@/features/ZoneLayouts/ZoneEditor/hooks/useZoneSnap';
+import { snapZoneEdges, resizeZoneWithoutOverlap } from '@/features/ZoneLayouts/ZoneEditor/hooks/useZoneSnap';
 
 interface UseZoneResizeProps {
   zones: Zone[];
@@ -150,10 +150,8 @@ export function useZoneResize({
           updatedZone = snapZoneEdges(updatedZone, prevZones, resizingZone);
         }
 
-        // Prevent overlaps
-        updatedZone = preventOverlaps(updatedZone, prevZones, resizingZone);
-
-        return updatedZone;
+        // Stop edges against other zones instead of overlapping them
+        return resizeZoneWithoutOverlap(zone, updatedZone, prevZones, resizingZone);
       });
     });
   }, [resizingZone, resizeHandle, resizeStart, containerRef, setZones, snapEnabled]);

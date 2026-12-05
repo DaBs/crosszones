@@ -1,4 +1,5 @@
-use std::sync::{LazyLock, Mutex, Arc};
+use std::cell::RefCell;
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::AppHandle;
@@ -9,18 +10,37 @@ use accessibility::AXUIElement;
 use crate::store::settings::SettingsStore;
 use crate::store::zone_layouts;
 use crate::snapping::action::LayoutAction;
-use crate::snapping::macos::snap_window_with_element;
-use crate::drag_drop::overlay::ZoneOverlay;
+use crate::snapping::macos::{get_window_rect, snap_window_with_element};
+use crate::drag_drop::move_detection::MoveDetector;
+use crate::drag_drop::overlay;
 use crate::window::PRIMARY_WINDOW_NAME;
 use crate::window::macos::{get_frontmost_window, get_screen_dimensions_for_window, raise_window};
 
+/// State of the current left-button press, from button down to button up
+struct DragState {
+    /// The window being tracked. This is the frontmost window, which can change right
+    /// after the button is pressed when the click activates another application.
+    window: AXUIElement,
+    /// Detects whether the tracked window is actually being moved
+    detector: MoveDetector,
+    /// True once the window has been seen moving
+    moving: bool,
+    /// True if the zone modifier was held at some point while the window was moving
+    modifier_pressed: bool,
+    /// The zone modifier key setting, read once when the drag starts
+    modifier_key: Option<String>,
+}
+
+thread_local! {
+    // Accessibility elements are not Send, and all input events are handled on the
+    // main thread (see handle_event_on_main_thread), so the drag state lives there.
+    static DRAG: RefCell<Option<DragState>> = const { RefCell::new(None) };
+    static DROP_WINDOW: RefCell<Option<AXUIElement>> = const { RefCell::new(None) };
+}
+
 static APP_HANDLE: Mutex<Option<AppHandle>> = Mutex::new(None);
-static DRAGGING: Mutex<bool> = Mutex::new(false);
-static DRAG_START_POS: Mutex<Option<(f64, f64)>> = Mutex::new(None);
-static MODIFIER_PRESSED_DURING_DRAG: Mutex<bool> = Mutex::new(false);
-static OVERLAY_SHOWING: Mutex<bool> = Mutex::new(false);
-static OVERLAY_OPERATION_LOCK: Mutex<()> = Mutex::new(());
-static OVERLAY: LazyLock<ZoneOverlay> = LazyLock::new(|| ZoneOverlay::new());
+/// Whether the left button is held. Mirrors DRAG for the overlay threads.
+static DRAGGING: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static MODIFIER_STATE: LazyLock<Mutex<ModifierState>> = LazyLock::new(|| Mutex::new(ModifierState::default()));
 static LAST_MOUSE_POS: Mutex<Option<(f64, f64)>> = Mutex::new(None);
@@ -119,7 +139,7 @@ pub fn start_drag_detection(app_handle: &AppHandle) -> Result<(), String> {
         };
 
         if let Some(user_input_event) = user_input_event {
-            app_handle_clone.run_on_main_thread(move || {
+            let _ = app_handle_clone.run_on_main_thread(move || {
                 handle_event_on_main_thread(user_input_event);
             });
         }
@@ -128,7 +148,7 @@ pub fn start_drag_detection(app_handle: &AppHandle) -> Result<(), String> {
     });
 
     let event_types = vec![
-        EventType::MouseMove, EventType::MouseDragged, EventType::ButtonPress, EventType::ButtonRelease, 
+        EventType::MouseMove, EventType::MouseDragged, EventType::ButtonPress, EventType::ButtonRelease,
         EventType::KeyPress, EventType::KeyRelease,
     ];
     // Listen only on our primary window label so clicks in the app
@@ -137,11 +157,15 @@ pub fn start_drag_detection(app_handle: &AppHandle) -> Result<(), String> {
     user_input.set_window_labels(window_labels);
     user_input.set_event_types(event_types.into_iter().collect());
     user_input.start_listening(channel);
-    
+
     Ok(())
 }
 
-fn handle_event_on_main_thread(event: UserInputEvent) {    
+fn get_app_handle() -> Option<AppHandle> {
+    APP_HANDLE.lock().unwrap().clone()
+}
+
+fn handle_event_on_main_thread(event: UserInputEvent) {
     // Handle the event
     match event {
         UserInputEvent::MouseMove { x, y } => {
@@ -163,60 +187,45 @@ fn handle_event_on_main_thread(event: UserInputEvent) {
             handle_left_button_up();
         }
         UserInputEvent::KeyPress(key) => {
-            {
-                let mut state = MODIFIER_STATE.lock().unwrap();
-                match key {
-                    Key::ControlLeft | Key::ControlRight => state.control = true,
-                    Key::AltLeft | Key::AltRight => state.alt = true,
-                    Key::ShiftLeft | Key::ShiftRight => state.shift = true,
-                    Key::MetaLeft | Key::MetaRight => state.super_key = true,
-                    _ => {}
-                }
-            }
-
-            // If we're dragging, check and update overlay state based on new modifier state
-            let dragging = DRAGGING.lock().unwrap();
-            if *dragging {
-                drop(dragging);
-                
-                // Get the frontmost window and update overlay based on current modifier state
-                let app_handle_guard = APP_HANDLE.lock().unwrap();
-                if let Some(app_handle) = app_handle_guard.as_ref() {
-                    if let Ok(window) = get_frontmost_window() {
-                        check_and_update_modifier_state(app_handle, &window);
-                    }
-                }
-            }
+            set_modifier_state(key, true);
+            update_overlay_for_modifier_change();
         }
         UserInputEvent::KeyRelease(key) => {
-            {
-                let mut state = MODIFIER_STATE.lock().unwrap();
-                match key {
-                    Key::ControlLeft | Key::ControlRight => state.control = false,
-                    Key::AltLeft | Key::AltRight => state.alt = false,
-                    Key::ShiftLeft | Key::ShiftRight => state.shift = false,
-                    Key::MetaLeft | Key::MetaRight => state.super_key = false,
-                    _ => {}
-                }
-            }
-
-            // If we're dragging, check and update overlay state based on new modifier state
-            let dragging = DRAGGING.lock().unwrap();
-            if *dragging {
-                drop(dragging);
-                
-                // Get the frontmost window and update overlay based on current modifier state
-                let app_handle_guard = APP_HANDLE.lock().unwrap();
-                if let Some(app_handle) = app_handle_guard.as_ref() {
-                    if let Ok(window) = get_frontmost_window() {
-                        check_and_update_modifier_state(app_handle, &window);
-                    }
-                }
-            }
+            set_modifier_state(key, false);
+            update_overlay_for_modifier_change();
         }
     }
 }
 
+fn set_modifier_state(key: Key, pressed: bool) {
+    let mut state = MODIFIER_STATE.lock().unwrap();
+    match key {
+        Key::ControlLeft | Key::ControlRight => state.control = pressed,
+        Key::AltLeft | Key::AltRight => state.alt = pressed,
+        Key::ShiftLeft | Key::ShiftRight => state.shift = pressed,
+        Key::MetaLeft | Key::MetaRight => state.super_key = pressed,
+        _ => {}
+    }
+}
+
+/// When a modifier changes while a window is being moved, show or hide the overlay
+fn update_overlay_for_modifier_change() {
+    let Some((window, modifier_key)) = moving_window() else {
+        return;
+    };
+    if let Some(app_handle) = get_app_handle() {
+        update_modifier_state(&app_handle, &window, &modifier_key);
+    }
+}
+
+/// The window being dragged, once it has been seen moving, and the zone modifier key
+fn moving_window() -> Option<(AXUIElement, String)> {
+    DRAG.with(|drag| {
+        let drag = drag.borrow();
+        let drag = drag.as_ref().filter(|drag| drag.moving)?;
+        Some((drag.window.clone(), drag.modifier_key.clone()?))
+    })
+}
 
 fn get_current_mouse_position() -> Option<(f64, f64)> {
     // Use the stored mouse position
@@ -235,209 +244,165 @@ fn handle_left_button_down() {
         Ok(w) => w,
         Err(_) => return,
     };
-    
-    // Start tracking the drag
-    let mut dragging = DRAGGING.lock().unwrap();
-    *dragging = true;
-    drop(dragging);
-    
-    // Bring the dragged window to the front, above the overlay
-    let _ = raise_window(&window);
-    
-    // Initialize modifier state
-    let mut modifier_pressed = MODIFIER_PRESSED_DURING_DRAG.lock().unwrap();
-    *modifier_pressed = false;
-    drop(modifier_pressed);
-    
-    // Reset overlay state
-    let mut showing = OVERLAY_SHOWING.lock().unwrap();
-    *showing = false;
-    drop(showing);
-    
-    // Check initial modifier state and update overlay
-    let app_handle_guard = APP_HANDLE.lock().unwrap();
-    if let Some(app_handle) = app_handle_guard.as_ref() {
-        check_and_update_modifier_state(app_handle, &window);
-    }
+    let start_rect = get_window_rect(&window).ok();
+    let modifier_key = get_app_handle().and_then(|app_handle| get_modifier_key(&app_handle));
+
+    // Only start tracking here. Nothing happens to the window, or to the overlay,
+    // until the window is actually being moved: a click is not a drag.
+    DRAG.with(|drag| {
+        *drag.borrow_mut() = Some(DragState {
+            window,
+            detector: MoveDetector::new(start_rect),
+            moving: false,
+            modifier_pressed: false,
+            modifier_key,
+        });
+    });
+    DRAGGING.store(true, Ordering::SeqCst);
+}
+
+/// Checks whether the tracked window has started moving. Returns the window, and the
+/// zone modifier key, once it is.
+fn detect_window_move() -> Option<(AXUIElement, String)> {
+    DRAG.with(|drag| {
+        let mut drag = drag.borrow_mut();
+        let drag = drag.as_mut()?;
+        // Without a modifier key configured, drag-and-drop to zones is turned off
+        let modifier_key = drag.modifier_key.clone()?;
+
+        if !drag.moving {
+            // Clicking a window of another application activates it, so the frontmost
+            // window can change after the button was pressed. Track the new one.
+            let frontmost = get_frontmost_window().ok()?;
+            if frontmost != drag.window {
+                drag.detector = MoveDetector::new(get_window_rect(&frontmost).ok());
+                drag.window = frontmost;
+                return None;
+            }
+
+            let rect = get_window_rect(&drag.window).ok()?;
+            if !drag.detector.observe(rect) {
+                return None;
+            }
+            drag.moving = true;
+        }
+
+        Some((drag.window.clone(), modifier_key))
+    })
 }
 
 fn handle_mouse_move(x: f64, y: f64) {
-    // Update overlay with mouse position for hover effects
-    let _ = OVERLAY.update_mouse_position(x as i32, y as i32);
-
-    let dragging = DRAGGING.lock().unwrap();
-    if !*dragging {
+    if !DRAGGING.load(Ordering::SeqCst) {
         return;
     }
-    drop(dragging);
-    
-    // Check modifier state during drag and update overlay
+
     // This function is already called on the main thread via handle_event_on_main_thread
-    let app_handle_guard = APP_HANDLE.lock().unwrap();
-    if let Some(app_handle) = app_handle_guard.as_ref() {
-        // Get the frontmost window (the dragged window should remain frontmost)
-        if let Ok(window) = get_frontmost_window() {
+    let Some((window, modifier_key)) = detect_window_move() else {
+        return;
+    };
+
+    // Update overlay with mouse position for hover effects
+    overlay::update_mouse_position(x as i32, y as i32);
+
+    if let Some(app_handle) = get_app_handle() {
+        if update_modifier_state(&app_handle, &window, &modifier_key) {
             // Keep dragged window above overlay during drag
             let _ = raise_window(&window);
-            
-            check_and_update_modifier_state(app_handle, &window);
         }
     }
 }
 
 fn handle_left_button_up() {
-    let dragging = DRAGGING.lock().unwrap();
-    if !*dragging {
+    // End the drag first, so overlay threads that are still queued see it has ended
+    if !DRAGGING.swap(false, Ordering::SeqCst) {
         return;
     }
-    drop(dragging);
-    
+    let drag = DRAG.with(|drag| drag.borrow_mut().take());
+
+    overlay::end_drag();
+
+    let Some(drag) = drag else {
+        return;
+    };
+
+    // Without a window move this was a click (or a drag inside the window): don't snap
+    if !drag.moving {
+        return;
+    }
+
+    let Some(app_handle) = get_app_handle() else {
+        return;
+    };
+
+    // Only snap if modifier was pressed at some point during the drag, or is held now
+    let Some(modifier_key) = drag.modifier_key.as_deref() else {
+        return;
+    };
+    if !drag.modifier_pressed && !is_modifier_pressed(modifier_key) {
+        return;
+    }
+
     // Get current mouse position
     let (x, y) = get_current_mouse_position().unwrap_or((0.0, 0.0));
-    
-    // Check if modifier was ever pressed during the drag
-    let modifier_was_pressed = {
-        let modifier_pressed = MODIFIER_PRESSED_DURING_DRAG.lock().unwrap();
-        *modifier_pressed
-    };
-    
-    // Hide overlay (spawn thread to avoid blocking)
-    thread::spawn(move || {
-        let _operation_lock = OVERLAY_OPERATION_LOCK.lock().unwrap();
-        let _ = OVERLAY.hide();
-        let mut showing = OVERLAY_SHOWING.lock().unwrap();
-        *showing = false;
-    });
-    
-    // Only snap if modifier was pressed at some point during the drag
-    if modifier_was_pressed {
-        let app_handle_guard = APP_HANDLE.lock().unwrap();
-        if let Some(app_handle) = app_handle_guard.as_ref() {
-            let app_handle_clone = app_handle.clone();
-            drop(app_handle_guard);
-            
-            // Handle the drop - use Tauri's run_on_main_thread since we're in a background thread
-            let app_handle_clone2 = app_handle_clone.clone();
-            let x_clone = x;
-            let y_clone = y;
-            if let Err(e) = app_handle_clone.run_on_main_thread(move || {
-                thread::sleep(std::time::Duration::from_millis(10));
-                // Get the frontmost window again
-                if let Ok(drop_window) = get_frontmost_window() {
-                    if let Err(e) = handle_drop(&app_handle_clone2, &drop_window, x_clone as i32, y_clone as i32) {
-                        eprintln!("Failed to handle drop: {}", e);
-                    }
-                }
-            }) {
-                eprintln!("Failed to dispatch drop handler to main thread: {}", e);
-            }
+
+    // Handle the drop after the current event has been processed. Accessibility elements
+    // can't be moved across threads, but the dispatched closure runs on this (main)
+    // thread, so the window is handed over through a thread local.
+    DROP_WINDOW.with(|w| *w.borrow_mut() = Some(drag.window));
+    let app_handle_clone = app_handle.clone();
+    if let Err(e) = app_handle.run_on_main_thread(move || {
+        thread::sleep(std::time::Duration::from_millis(10));
+        let Some(drop_window) = DROP_WINDOW.with(|w| w.borrow_mut().take()) else {
+            return;
+        };
+        if let Err(e) = handle_drop(&app_handle_clone, &drop_window, x as i32, y as i32) {
+            eprintln!("Failed to handle drop: {}", e);
         }
+    }) {
+        eprintln!("Failed to dispatch drop handler to main thread: {}", e);
     }
-    
-    // Clear dragging state
-    let mut dragging = DRAGGING.lock().unwrap();
-    *dragging = false;
-    drop(dragging);
-    
-    let mut drag_start = DRAG_START_POS.lock().unwrap();
-    *drag_start = None;
-    drop(drag_start);
-    
-    let mut modifier_pressed = MODIFIER_PRESSED_DURING_DRAG.lock().unwrap();
-    *modifier_pressed = false;
-    drop(modifier_pressed);
 }
 
-fn check_and_update_modifier_state(app_handle: &AppHandle, _window: &AXUIElement) {
-    // Get modifier key from settings
-    let settings_store = match SettingsStore::new(app_handle) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
+/// The configured zone modifier key, if any
+fn get_modifier_key(app_handle: &AppHandle) -> Option<String> {
+    SettingsStore::new(app_handle)
+        .ok()?
+        .get_zone_drag_modifier_key()
+        .ok()
+        .flatten()
+}
 
-    let modifier_key = match settings_store.get_zone_drag_modifier_key() {
-        Ok(Some(key)) => key,
-        _ => return,
-    };
+/// Whether the given zone modifier key is held right now
+fn is_modifier_pressed(modifier_key: &str) -> bool {
+    MODIFIER_STATE.lock().unwrap().is_modifier_pressed(modifier_key)
+}
 
-    // Check if the modifier key is currently pressed (fast operation)
-    let modifier_state = MODIFIER_STATE.lock().unwrap();
-    let modifier_pressed = modifier_state.is_modifier_pressed(&modifier_key);
-    drop(modifier_state);
+/// Records whether the modifier is held during the drag, and shows or hides the
+/// overlay accordingly. Returns whether the modifier is held. Must be called on the
+/// main thread.
+fn update_modifier_state(app_handle: &AppHandle, window: &AXUIElement, modifier_key: &str) -> bool {
+    let modifier_pressed = is_modifier_pressed(modifier_key);
 
-    // Update the flag if modifier is pressed (fast operation)
-    if modifier_pressed {
-        let mut modifier_flag = MODIFIER_PRESSED_DURING_DRAG.lock().unwrap();
-        *modifier_flag = true;
-        drop(modifier_flag);
+    if !modifier_pressed {
+        overlay::request_hide();
+        return false;
     }
 
-    // Spawn thread for expensive overlay operations so we can return quickly
-    let app_handle_clone = app_handle.clone();
-    
-    thread::spawn(move || {
-        // Serialize overlay operations to prevent race conditions
-        let _operation_lock = OVERLAY_OPERATION_LOCK.lock().unwrap();
-        
-        // Check overlay state inside thread to get most up-to-date value
-        let overlay_showing = {
-            let showing = OVERLAY_SHOWING.lock().unwrap();
-            *showing
-        };
-        
-        // Get the frontmost window - this is called from a thread spawned from handle_event_on_main_thread
-        // which runs on main thread, so we're already on main thread
-        let dragged_window = get_frontmost_window().ok();
-
-        // If no modifier, handle it here, potentially hiding the overlay
-        if !modifier_pressed {
-          if overlay_showing {
-            let _ = OVERLAY.hide();
-            let mut showing = OVERLAY_SHOWING.lock().unwrap();
-            *showing = false;
-          }
-          return;
-        }
-
-        // Else, if the overlay is showing or the dragged window is not found, just return
-        if overlay_showing || dragged_window.is_none() {
-          return;
-        }
-
-        // Respect setting: don't show overlay if user disabled visual indicators
-        let settings_store = match SettingsStore::new(&app_handle_clone) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        if match settings_store.get_show_zone_drag_overlay() {
-            Ok(show) => !show,
-            _ => false,
-        } {
-            return;
-        }
-
-        // Get active zone layout, or return if not found
-        let active_layout_id = match zone_layouts::get_active_zone_layout_id(app_handle_clone.clone()) {
-          Ok(Some(id)) => id,
-          _ => return,
-        };
-
-        // Get zone layout, or return if not found
-        let layout = match zone_layouts::get_zone_layout(app_handle_clone.clone(), active_layout_id) {
-          Ok(Some(l)) => l,
-          _ => return,
-        };
-
-        let screen = match get_screen_dimensions_for_window(dragged_window.as_ref().unwrap()) {
-          Ok(s) => s,
-          _ => return,
-        };
-
-        if OVERLAY.show(&app_handle_clone, &layout, screen).is_ok() {
-          let mut showing = OVERLAY_SHOWING.lock().unwrap();
-          *showing = true;
+    DRAG.with(|drag| {
+        if let Some(drag) = drag.borrow_mut().as_mut() {
+            drag.modifier_pressed = true;
         }
     });
+
+    // Look up the window's screen here, on the main thread, as accessibility elements
+    // can't be used from other threads
+    if !overlay::is_show_requested() {
+        if let Ok(screen) = get_screen_dimensions_for_window(window) {
+            overlay::request_show(app_handle, screen);
+        }
+    }
+
+    true
 }
 
 fn handle_drop(app_handle: &AppHandle, window: &AXUIElement, x: i32, y: i32) -> Result<(), String> {

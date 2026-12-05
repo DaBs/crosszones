@@ -1,3 +1,4 @@
+pub mod move_detection;
 pub mod overlay;
 
 #[cfg(target_os = "windows")]

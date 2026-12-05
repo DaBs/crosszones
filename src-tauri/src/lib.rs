@@ -34,6 +34,7 @@ pub fn run() {
             zones::zone_layout_editor::close_editor_windows,
             zones::zone_layout_editor::store_editor_zones,
             zones::zone_layout_editor::get_editor_zones,
+            zones::zone_layout_editor::get_editor_data,
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, emit } from '@tauri-apps/api/event';
+import { listen } from '@tauri-apps/api/event';
 import type { ZoneLayout, Zone } from '@/types/zoneLayout';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -44,46 +44,55 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
     // Listen for zone update events when editor is open
     if (!editorOpen) return;
 
+    let disposed = false;
     let unlistenFn: (() => void) | null = null;
 
-    const setupListener = async () => {
-      const unlisten = await listen<Zone[]>('zones-updated', (event) => {
-        setCurrentZones(event.payload);
-      });
-      unlistenFn = unlisten;
-    };
-
-    setupListener();
+    listen<{ zones: Zone[] }>('zones-updated', (event) => {
+      setCurrentZones(event.payload.zones);
+    }).then((unlisten) => {
+      // The effect may have been cleaned up while the listener was being registered
+      if (disposed) {
+        unlisten();
+      } else {
+        unlistenFn = unlisten;
+      }
+    });
 
     return () => {
-      if (unlistenFn) {
-        unlistenFn();
-      }
+      disposed = true;
+      unlistenFn?.();
     };
   }, [editorOpen]);
 
   useEffect(() => {
 
+    let disposed = false;
     let unlistenEditorClosed: (() => void) | null = null;
+
     // Listen for editor close events
-    const setupListener = async () => {
-      unlistenEditorClosed = await listen('editor-closed', async () => {
-        setEditorOpen(false);
-        // Update zones from stored state when editor closes
-        try {
-          const zones = await invoke<Zone[]>('get_editor_zones');
+    listen('editor-closed', async () => {
+      setEditorOpen(false);
+      // Update zones from stored state when editor closes
+      try {
+        const zones = await invoke<Zone[]>('get_editor_zones');
+        if (zones.length > 0) {
           setCurrentZones(zones);
-        } catch (error) {
-          showError('Failed to get editor zones', error);
         }
-      });
-    };
-    setupListener();
+      } catch (error) {
+        showError('Failed to get editor zones', error);
+      }
+    }).then((unlisten) => {
+      // The effect may have been cleaned up while the listener was being registered
+      if (disposed) {
+        unlisten();
+      } else {
+        unlistenEditorClosed = unlisten;
+      }
+    });
 
     return () => {
-      if (unlistenEditorClosed) {
-        unlistenEditorClosed();
-      }
+      disposed = true;
+      unlistenEditorClosed?.();
     };
   }, []);
 
@@ -127,26 +136,25 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
       return;
     }
 
-    if (currentZones.length === 0) {
-      showWarning('Please open the editor and create at least one zone');
-      return;
-    }
-
     setIsSaving(true);
     try {
-      // Request zones from editor if it's still open
+      // If the editor is still open, save its latest zones (the editor stores them on
+      // every change)
+      let zonesToSave = currentZones;
       if (editorOpen) {
-        await emit('request-zones');
-        
-        // Get latest zones from stored state
         try {
           const zones = await invoke<Zone[]>('get_editor_zones');
           if (zones.length > 0) {
-            setCurrentZones(zones);
+            zonesToSave = zones;
           }
         } catch (error) {
           showError('Failed to get editor zones', error);
         }
+      }
+
+      if (zonesToSave.length === 0) {
+        showWarning('Please open the editor and create at least one zone');
+        return;
       }
 
       // Get screen dimensions - use stored layout's dimensions if available, otherwise get from first screen
@@ -169,7 +177,7 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
       const layoutToSave: ZoneLayout = {
         id: layoutId ?? generateLayoutId(),
         name: name.trim(),
-        zones: currentZones.sort((a, b) => a.number - b.number),
+        zones: [...zonesToSave].sort((a, b) => a.number - b.number),
         screenWidth: screenWidth ?? null,
         screenHeight: screenHeight ?? null,
       };

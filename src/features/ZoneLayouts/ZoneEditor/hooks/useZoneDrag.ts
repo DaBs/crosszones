@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { Zone } from '@/types/zoneLayout';
-import { snapZoneEdges, preventOverlaps } from '@/features/ZoneLayouts/ZoneEditor/hooks/useZoneSnap';
+import { snapZonePosition, moveZoneWithoutOverlap } from '@/features/ZoneLayouts/ZoneEditor/hooks/useZoneSnap';
 
 interface UseZoneDragProps {
   zones: Zone[];
@@ -25,6 +25,8 @@ export function useZoneDrag({
   const [mergeTarget, setMergeTarget] = useState<string | null>(null);
   const hasDraggedRef = useRef<boolean>(false);
   const initialMousePositionRef = useRef<{ x: number; y: number } | null>(null);
+  // The dragged zone's position when the drag started
+  const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   const handleMouseDown = useCallback((e: React.MouseEvent, zoneId: string) => {
     // Don't start dragging if clicking on a button or interactive element
@@ -38,9 +40,9 @@ export function useZoneDrag({
 
     // Store the original zone position before dragging
     const zone = zones.find((z) => z.id === zoneId);
-    if (zone) {
-      setOriginalZonePosition({ x: zone.x, y: zone.y });
-    }
+    if (!zone) return;
+    setOriginalZonePosition({ x: zone.x, y: zone.y });
+    dragOriginRef.current = { x: zone.x, y: zone.y };
 
     // Reset drag tracking
     hasDraggedRef.current = false;
@@ -64,42 +66,37 @@ export function useZoneDrag({
       }
     }
 
+    const origin = dragOriginRef.current;
+    if (!origin) return;
+
     const container = containerRef.current;
     const rect = container.getBoundingClientRect();
-    const deltaX = e.clientX - dragStart.x;
-    const deltaY = e.clientY - dragStart.y;
 
-    // Convert pixel delta to percentage
-    const deltaXPercent = (deltaX / rect.width) * 100;
-    const deltaYPercent = (deltaY / rect.height) * 100;
+    // Position the zone from where the drag started, rather than adding up the deltas
+    // of each move: clamping and snapping would otherwise make it drift from the cursor
+    const deltaXPercent = ((e.clientX - dragStart.x) / rect.width) * 100;
+    const deltaYPercent = ((e.clientY - dragStart.y) / rect.height) * 100;
 
     setZones((prevZones) => {
       return prevZones.map((zone) => {
         if (zone.id !== draggedZone) return zone;
 
-        let newX = zone.x + deltaXPercent;
-        let newY = zone.y + deltaYPercent;
-
-        // Clamp to bounds
-        newX = Math.max(0, Math.min(100 - zone.width, newX));
-        newY = Math.max(0, Math.min(100 - zone.height, newY));
-
-        // Create updated zone
-        let updatedZone = { ...zone, x: newX, y: newY };
+        // Where the cursor wants the zone, clamped to the container
+        let target = {
+          ...zone,
+          x: Math.max(0, Math.min(100 - zone.width, origin.x + deltaXPercent)),
+          y: Math.max(0, Math.min(100 - zone.height, origin.y + deltaYPercent)),
+        };
 
         // Snap to other zones' boundaries (if enabled)
         if (snapEnabled) {
-          updatedZone = snapZoneEdges(updatedZone, prevZones, draggedZone);
+          target = snapZonePosition(target, prevZones, draggedZone);
         }
 
-        // Prevent overlaps
-        updatedZone = preventOverlaps(updatedZone, prevZones, draggedZone);
-
-        return updatedZone;
+        // Move towards the target, stopping against other zones
+        return moveZoneWithoutOverlap(zone, target.x, target.y, prevZones, draggedZone);
       });
     });
-
-    setDragStart({ x: e.clientX, y: e.clientY });
 
     // Check for merge target
     const mouseX = e.clientX - rect.left;
@@ -122,14 +119,20 @@ export function useZoneDrag({
 
   const handleMouseUp = useCallback(() => {
     if (draggedZone && mergeTarget && onMergeInitiate) {
-      // Trigger merge dialog
+      // Trigger merge dialog. The drag itself ends here, so moving the mouse to the
+      // dialog doesn't move the zone. The original position and merge target are kept
+      // for the dialog, and cleared by resetDrag.
       onMergeInitiate(draggedZone, mergeTarget);
+      setDraggedZone(null);
+      setDragStart(null);
+      dragOriginRef.current = null;
     } else {
       // No merge, just cleanup
       setDraggedZone(null);
       setDragStart(null);
       setOriginalZonePosition(null);
       setMergeTarget(null);
+      dragOriginRef.current = null;
     }
     // Note: hasDraggedRef.current remains true until next mousedown
     // This allows the click handler to check if a drag just occurred
@@ -153,6 +156,7 @@ export function useZoneDrag({
     setMergeTarget(null);
     hasDraggedRef.current = false;
     initialMousePositionRef.current = null;
+    dragOriginRef.current = null;
   }, []);
 
   const hasJustDragged = useCallback(() => {

@@ -16,8 +16,35 @@ interface ScreenInfo {
 interface EditorData {
   layoutId: string;
   layoutName: string;
+  /** The current zones of the editor, which other editor windows may have changed */
   zones: Zone[];
   screen: ScreenInfo;
+  /** The label of this window */
+  windowLabel: string;
+  /** The revision of `zones` */
+  revision: number;
+}
+
+/** A change to the zones, made in one of the editor windows */
+interface ZonesUpdate {
+  zones: Zone[];
+  /** Increases with every change, in the order the changes were stored */
+  revision: number;
+  /** The label of the window that made the change */
+  source: string;
+  /** The source window's identifier for the change */
+  requestId: number;
+}
+
+function createDefaultZone(): Zone {
+  return {
+    id: generateZoneId(),
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    number: 1,
+  };
 }
 
 export function useZoneEditor() {
@@ -25,6 +52,22 @@ export function useZoneEditor() {
   const [zones, setZones] = useState<Zone[]>([]);
   const [splitMode, setSplitMode] = useState<'horizontal' | 'vertical'>('horizontal');
   const zonesStateRef = useRef<Zone[]>([]);
+  const editorDataRef = useRef<EditorData | null>(null);
+  // The latest revision of the zones this window has seen
+  const revisionRef = useRef(0);
+  // The identifier of the latest change this window stored
+  const requestIdRef = useRef(0);
+  // Whether a change from another window replaced this window's zones since it last
+  // stored a change of its own
+  const overriddenRef = useRef(false);
+  // Zones this window was given (the array itself), which don't need storing again.
+  // Compared by identity, so a later local edit with the same content is still stored.
+  const receivedZonesRef = useRef<Zone[] | null>(null);
+
+  const applyReceivedZones = (received: Zone[]) => {
+    receivedZonesRef.current = received;
+    setZones(received);
+  };
 
   // Keep zonesStateRef in sync with zones
   useEffect(() => {
@@ -34,62 +77,103 @@ export function useZoneEditor() {
   // Store zones whenever they change (this will emit the zones-updated event)
   useEffect(() => {
     // Only store if we have zones and editor data (meaning editor is open)
-    if (zones.length > 0 && editorData) {
-      invoke('store_editor_zones', { zones }).catch((error) => {
-        showError('Failed to store editor zones', error);
-      });
+    if (zones.length === 0 || !editorData) return;
+
+    if (zones === receivedZonesRef.current) {
+      receivedZonesRef.current = null;
+      return;
     }
+
+    const requestId = ++requestIdRef.current;
+    overriddenRef.current = false;
+    invoke('store_editor_zones', { zones, requestId }).catch((error) => {
+      showError('Failed to store editor zones', error);
+    });
   }, [zones, editorData]);
 
+  // Load this window's editor data. It is prepared before the window is created, so it
+  // is available as soon as the window loads.
   useEffect(() => {
-    let unlistenEditorData: (() => void) | null = null;
-    let unlistenRequestZones: (() => void) | null = null;
+    let cancelled = false;
 
-    const setupListener = async () => {
-      unlistenEditorData = await listen<EditorData>('editor-data', (event) => {
-        const data = event.payload;
+    invoke<EditorData | null>('get_editor_data')
+      .then((data) => {
+        if (cancelled || !data) return;
+        editorDataRef.current = data;
         setEditorData(data);
-        // If no zones, create a default fullscreen zone
+
+        // A change from another window may have arrived while this was loading
+        if (data.revision < revisionRef.current) return;
+        revisionRef.current = data.revision;
+
         if (data.zones.length === 0) {
-          const defaultZone: Zone = {
-            id: generateZoneId(),
-            x: 0,
-            y: 0,
-            width: 100,
-            height: 100,
-            number: 1,
-          };
-          setZones([defaultZone]);
+          // Start with a fullscreen zone, which is stored like any other change
+          setZones([createDefaultZone()]);
         } else {
-          setZones(data.zones);
+          // Not changed by this window: don't store it again
+          applyReceivedZones(data.zones);
         }
+      })
+      .catch((error) => {
+        showError('Failed to load the zone editor', error);
       });
-
-      // Listen for zone storage requests (when saving while editor is open)
-      unlistenRequestZones = await listen('request-zones', async () => {
-        // Use the ref to get the latest zones
-        const currentZones = zonesStateRef.current;
-        await invoke('store_editor_zones', { zones: currentZones });
-      });
-    };
-
-    setupListener();
 
     return () => {
-      if (unlistenEditorData) {
-        unlistenEditorData();
-      }
-      if (unlistenRequestZones) {
-        unlistenRequestZones();
-      }
+      cancelled = true;
     };
   }, []);
+
+  // Apply changes made in the editor windows on the other screens
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    listen<ZonesUpdate>('zones-updated', (event) => {
+      const update = event.payload;
+
+      // Updates arrive in order, but this window may already have loaded a later revision
+      if (update.revision <= revisionRef.current) return;
+      revisionRef.current = update.revision;
+
+      if (update.source === editorDataRef.current?.windowLabel) {
+        // A change this window made. Its zones already show it, unless a change from
+        // another window replaced them in the meantime: then this, the latest change,
+        // has to be shown again. Earlier changes are followed by later ones.
+        if (update.requestId !== requestIdRef.current || !overriddenRef.current) return;
+        overriddenRef.current = false;
+      } else {
+        overriddenRef.current = true;
+      }
+
+      applyReceivedZones(update.zones);
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const closeEditor = async () => {
+    if (editorDataRef.current) {
+      await invoke('close_editor_windows', { zones: zonesStateRef.current });
+    } else {
+      // The editor hasn't loaded: close it without touching the zones
+      await invoke('destroy_all_editor_windows');
+    }
+  };
 
   // Handle ESC key to close editor and Shift key for split mode
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        await invoke('close_editor_windows', { zones: zonesStateRef.current });
+        await closeEditor();
       } else if (e.key === 'Shift') {
         setSplitMode('vertical');
       }
@@ -109,9 +193,7 @@ export function useZoneEditor() {
     };
   }, []);
 
-  const handleCloseEditor = async () => {
-    await invoke('close_editor_windows', { zones });
-  };
+  const handleCloseEditor = closeEditor;
 
   return {
     editorData,

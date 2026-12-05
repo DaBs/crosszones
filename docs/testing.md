@@ -19,19 +19,17 @@ cover both the shared maths and the real OS behaviour.
 
 ## 1. Shared logic, in place
 
-`src-tauri/src/snapping/common_tests.rs`. These tests run on Linux, macOS and Windows via
+The geometry tests are in `src-tauri/src/snapping/geometry.rs`, covering multi-monitor and
+constraints. Snap history tests are in `window_state.rs`. Tests for every layout, action payloads
+and zone hit-testing are in `layout_tests.rs`. These tests run on Linux, macOS and Windows via
 `.github/workflows/test.yml` on every push and PR. Running `cargo test --lib` on all three OSes
 also catches the "only compiles on the platform I happened to build on" class of breakage.
 Linux didn't compile until this branch.
 
 ```sh
 cd src-tauri
-cargo test --lib              # the suite
-cargo test --lib -- --ignored # known bugs, see below
+cargo test --lib
 ```
-
-Zone lookup is injected (`calculate_window_rect_with_zones`) so the geometry can be tested
-without a running Tauri app.
 
 ## 2. Platform integration tests (the real cross-platform E2E)
 
@@ -57,10 +55,6 @@ scaling and maximized-window restore would have shown up.
 | macOS   | Needs Accessibility (TCC) permission for the test binary. Granting it on hosted runners depends on the runner image and isn't guaranteed. A self-hosted Mac (or a manual `cargo test` locally) may be needed. |
 | Linux   | Xvfb + a light WM, once Linux snapping exists. |
 
-Prerequisite on macOS: `snapping/macos` uses the hard-coded window id `"blabla"`, so every window
-shares one Restore slot. Real window ids are needed both for correctness and for tests to be
-meaningful.
-
 Multi-monitor can't be reproduced on hosted runners. Layer 1 covers monitor arrangements
 (negative origins, offset work areas) because the platform layer reduces them to `ScreenDimensions`.
 
@@ -78,14 +72,3 @@ shortcut with synthetic input (`SendInput` on Windows), then assert the target's
 worth doing on Windows once layer 2 exists. `tauri-driver` (WebDriver) only supports Windows/Linux
 and only drives our own webview, not global hotkeys or other apps' windows. It's therefore only
 useful for the settings UI, where layer 3 is cheaper.
-
-## Known bugs found by the tests
-
-These are marked `#[ignore = "BUG: ..."]` and fail when run with `--ignored`:
-
-1. **Zones on a non-primary monitor land on the primary monitor.** `ApplyZone` returns before the
-   screen origin is added. The same applies to a work area offset by a top menu bar or taskbar.
-2. **Monitors left of or above the primary don't work.** `constrain_to_screen` clamps `x`/`y` to
-   `>= 0`, so any layout on a monitor with a negative origin is pulled onto the primary.
-3. **Windows can be moved fully off-screen.** `MoveRight` on a right-half window puts it at
-   `x = screen.width`.
