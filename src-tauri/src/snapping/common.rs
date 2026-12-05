@@ -1,6 +1,7 @@
 use crate::snapping::action::LayoutAction;
 use crate::snapping::geometry::{
-    constrain_to_screen, relative_target_rect, to_absolute, to_screen_relative, ZonePercentRect,
+    constrain_to_screen, is_reachable, relative_target_rect, to_absolute, to_screen_relative,
+    ZonePercentRect,
 };
 use crate::snapping::window_rect::WindowRect;
 use crate::snapping::window_state::{
@@ -23,6 +24,23 @@ fn find_active_zone(app_handle: Option<&tauri::AppHandle>, zone_number: u32) -> 
         width: zone.width,
         height: zone.height,
     })
+}
+
+/// The screens that are connected now, in the same coordinates as window rects
+fn connected_screens() -> Vec<ScreenDimensions> {
+    display_info::DisplayInfo::all()
+        .map(|displays| {
+            displays
+                .into_iter()
+                .map(|display| ScreenDimensions {
+                    x: display.x,
+                    y: display.y,
+                    width: display.width as i32,
+                    height: display.height as i32,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// How a snap changes the window's snap history once it has been applied
@@ -87,12 +105,19 @@ pub fn calculate_window_rect(
     // Restore returns the window to where it was before we started snapping it. The
     // stored rect is already absolute, and may be on another screen.
     if action == LayoutAction::Restore {
-        return match get_snap_history(window_id) {
-            Some(history) => SnapPlan {
-                rect: history.restore_rect,
-                history: HistoryChange::Restored,
-            },
-            None => unchanged,
+        let Some(history) = get_snap_history(window_id) else {
+            return unchanged;
+        };
+        // The screen the window was on may have been disconnected since
+        let screens = connected_screens();
+        let rect = if screens.is_empty() || is_reachable(history.restore_rect, &screens) {
+            history.restore_rect
+        } else {
+            constrain_to_screen(history.restore_rect, screen)
+        };
+        return SnapPlan {
+            rect,
+            history: HistoryChange::Restored,
         };
     }
 

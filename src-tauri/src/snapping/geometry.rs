@@ -32,18 +32,21 @@ pub struct ZonePercentRect {
 /// Converts an absolute rect into coordinates relative to the screen's origin
 pub fn to_screen_relative(rect: WindowRect, screen: ScreenDimensions) -> WindowRect {
     WindowRect {
-        x: rect.x - screen.x,
-        y: rect.y - screen.y,
+        x: rect.x.saturating_sub(screen.x),
+        y: rect.y.saturating_sub(screen.y),
         width: rect.width,
         height: rect.height,
     }
 }
 
-/// Converts a rect relative to the screen's origin into absolute coordinates
+/// Converts a rect relative to the screen's origin into absolute coordinates.
+///
+/// Saturates instead of overflowing: zones are stored as floats, which can convert to
+/// i32::MAX. `constrain_to_screen` then brings the rect back onto the screen.
 pub fn to_absolute(rect: WindowRect, screen: ScreenDimensions) -> WindowRect {
     WindowRect {
-        x: rect.x + screen.x,
-        y: rect.y + screen.y,
+        x: rect.x.saturating_add(screen.x),
+        y: rect.y.saturating_add(screen.y),
         width: rect.width,
         height: rect.height,
     }
@@ -64,6 +67,23 @@ pub fn constrain_to_screen(rect: WindowRect, screen: ScreenDimensions) -> Window
         width,
         height,
     }
+}
+
+/// How much of a window (in each direction) must be on a screen for the user to be
+/// able to reach it
+const MIN_VISIBLE: i32 = 40;
+
+/// Whether enough of a rect is on one of the screens for the user to reach it
+pub fn is_reachable(rect: WindowRect, screens: &[ScreenDimensions]) -> bool {
+    screens.iter().any(|screen| {
+        let left = rect.x.max(screen.x) as i64;
+        let right = (rect.x as i64 + rect.width as i64).min(screen.x as i64 + screen.width as i64);
+        let top = rect.y.max(screen.y) as i64;
+        let bottom = (rect.y as i64 + rect.height as i64).min(screen.y as i64 + screen.height as i64);
+        let min_width = MIN_VISIBLE.min(rect.width) as i64;
+        let min_height = MIN_VISIBLE.min(rect.height) as i64;
+        right - left >= min_width && bottom - top >= min_height
+    })
 }
 
 /// Calculates the target rect for an action, relative to the screen's origin.
@@ -489,4 +509,34 @@ mod tests {
             assert_eq!(snap(action, PRIMARY, rect(10, 10, 100, 100), None), None);
         }
     }
+
+    #[test]
+    fn out_of_range_zones_stay_on_screen() {
+        let zone = ZonePercentRect {
+            x: 1e20,
+            y: -1e20,
+            width: 50.0,
+            height: 1e20,
+        };
+        let relative =
+            relative_target_rect(&LayoutAction::ApplyZone(1), RIGHT, rect(0, 0, 800, 600), Some(zone))
+                .unwrap();
+        let target = constrain_to_screen(to_absolute(relative, RIGHT), RIGHT);
+        assert_eq!(target, rect(1920 + 960, 0, 960, 1080));
+    }
+
+    #[test]
+    fn reachable_rects() {
+        let screens = [PRIMARY, RIGHT];
+        assert!(is_reachable(rect(100, 100, 800, 600), &screens));
+        // Across two screens
+        assert!(is_reachable(rect(1500, 100, 800, 600), &screens));
+        // Mostly off screen, but with enough left to grab
+        assert!(is_reachable(rect(-760, 100, 800, 600), &screens));
+        // On a screen that is no longer connected
+        assert!(!is_reachable(rect(-1500, 100, 800, 600), &screens));
+        assert!(!is_reachable(rect(-790, 100, 800, 600), &screens));
+        assert!(!is_reachable(rect(100, 2000, 800, 600), &screens));
+    }
 }
+

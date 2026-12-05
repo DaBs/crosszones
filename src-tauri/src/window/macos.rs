@@ -47,7 +47,15 @@ pub fn raise_window(window: &AXUIElement) -> Result<(), String> {
 /// and the Dock) of the screen that contains most of the window, in the top-left based
 /// coordinates used by the accessibility API.
 pub fn get_screen_dimensions_for_window(window: &AXUIElement) -> Result<ScreenDimensions, String> {
-    let frame = window.frame().ok();
+    let frame = match window.frame() {
+        Ok(frame) => Some(frame),
+        // Without the window's frame there's no telling which screen it is on, unless
+        // there is only one
+        Err(e) if DisplayInfo::all().map_or(true, |screens| screens.len() > 1) => {
+            return Err(format!("Failed to get window frame: {}", e));
+        }
+        Err(_) => None,
+    };
 
     // NSScreen is only available on the main thread, which is where hotkeys and drag
     // events are handled. Fall back to the full display bounds elsewhere.
