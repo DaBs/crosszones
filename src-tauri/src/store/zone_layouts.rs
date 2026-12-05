@@ -154,7 +154,9 @@ pub fn save_zone_layout(app: AppHandle, layout: ZoneLayout) -> Result<(), String
 
 #[tauri::command]
 pub fn delete_zone_layout(app: AppHandle, layout_id: String) -> Result<(), String> {
-    let was_active = read(&app, |data| data.active_layout_id.as_deref() == Some(layout_id.as_str()));
+    let was_active = read(&app, |data| {
+        data.active_layout_id.as_deref() == Some(layout_id.as_str())
+    });
 
     // Don't leave the deleted layout active
     update(&app, |data| {
@@ -173,7 +175,9 @@ pub fn delete_zone_layout(app: AppHandle, layout_id: String) -> Result<(), Strin
 
 #[tauri::command]
 pub fn get_zone_layout(app: AppHandle, layout_id: String) -> Option<ZoneLayout> {
-    read(&app, |data| data.layouts.iter().find(|l| l.id == layout_id).cloned())
+    read(&app, |data| {
+        data.layouts.iter().find(|l| l.id == layout_id).cloned()
+    })
 }
 
 #[tauri::command]

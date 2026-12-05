@@ -24,7 +24,7 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
     let store = match open_store(&app) {
         Ok(store) => store,
         Err(e) => {
-            eprintln!("{}", e);
+            log::error!("{}", e);
             return;
         }
     };
@@ -35,7 +35,7 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
         let shortcut = match Shortcut::from_str(&shortcut_str) {
             Ok(shortcut) => shortcut,
             Err(e) => {
-                eprintln!("Skipping invalid stored hotkey {}: {}", shortcut_str, e);
+                log::warn!("Skipping invalid stored hotkey {}: {}", shortcut_str, e);
                 continue;
             }
         };
@@ -43,7 +43,7 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
         let stored = match parse_stored_action(&value) {
             Ok(stored) => stored,
             Err(e) => {
-                eprintln!("Skipping hotkey {}: {}", shortcut_str, e);
+                log::warn!("Skipping hotkey {}: {}", shortcut_str, e);
                 continue;
             }
         };
@@ -54,18 +54,18 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
                     store.set(shortcut_str.clone(), action_str);
                     migrated = true;
                 }
-                Err(e) => eprintln!("Failed to migrate hotkey {}: {}", shortcut_str, e),
+                Err(e) => log::warn!("Failed to migrate hotkey {}: {}", shortcut_str, e),
             }
         }
 
         if let Err(e) = app.global_shortcut().register(shortcut) {
-            eprintln!("Failed to register hotkey {}: {}", shortcut_str, e);
+            log::warn!("Failed to register hotkey {}: {}", shortcut_str, e);
         }
     }
 
     if migrated {
         if let Err(e) = store.save() {
-            eprintln!("Failed to save migrated hotkeys: {}", e);
+            log::warn!("Failed to save migrated hotkeys: {}", e);
         }
     }
 }
@@ -111,7 +111,7 @@ pub fn setup(app_handle: &tauri::AppHandle) {
                     return;
                 }
                 if let Err(e) = handle_hotkey(app, hotkey) {
-                    eprintln!("Failed to handle hotkey {}: {}", hotkey, e);
+                    log::warn!("Failed to handle hotkey {}: {}", hotkey, e);
                 }
             })
             .build(),

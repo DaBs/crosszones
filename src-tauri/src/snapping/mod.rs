@@ -11,7 +11,10 @@ use common::calculate_window_rect;
 pub use geometry::ScreenDimensions;
 
 /// Snaps the frontmost window
-pub fn snap_window(action: LayoutAction, app_handle: Option<&tauri::AppHandle>) -> Result<(), String> {
+pub fn snap_window(
+    action: LayoutAction,
+    app_handle: Option<&tauri::AppHandle>,
+) -> Result<(), String> {
     let window = Native::frontmost_window()?;
     snap::<Native>(action, app_handle, &window)
 }

@@ -57,7 +57,11 @@ fn event_loop(hook: willhook::Hook, app_handle: AppHandle) {
         // Coalesce queued moves and only handle the latest position, so the overlay
         // tracks the cursor instead of a backlog of stale positions
         let mut latest_move = is_move(&event);
-        let mut other = if latest_move.is_some() { None } else { Some(event) };
+        let mut other = if latest_move.is_some() {
+            None
+        } else {
+            Some(event)
+        };
         if latest_move.is_some() {
             while let Ok(next) = hook.try_recv() {
                 match is_move(&next) {
@@ -96,9 +100,9 @@ fn event_loop(hook: willhook::Hook, app_handle: AppHandle) {
 fn is_modifier_pressed(modifier_key: &str) -> bool {
     let held = |key: i32| unsafe { GetAsyncKeyState(key) } as u16 & 0x8000 != 0;
     match modifier_key {
-        "control" => held(0x11),            // VK_CONTROL
-        "alt" => held(0x12),                // VK_MENU
-        "shift" => held(0x10),              // VK_SHIFT
+        "control" => held(0x11),             // VK_CONTROL
+        "alt" => held(0x12),                 // VK_MENU
+        "shift" => held(0x10),               // VK_SHIFT
         "super" => held(0x5B) || held(0x5C), // VK_LWIN, VK_RWIN
         _ => false,
     }

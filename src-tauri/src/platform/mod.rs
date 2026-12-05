@@ -88,7 +88,8 @@ pub(crate) fn label_safe(id: &str) -> String {
 }
 
 fn overlap_area(a: WindowRect, b: ScreenDimensions) -> i64 {
-    let width = (a.x as i64 + a.width as i64).min(b.x as i64 + b.width as i64) - (a.x.max(b.x) as i64);
+    let width =
+        (a.x as i64 + a.width as i64).min(b.x as i64 + b.width as i64) - (a.x.max(b.x) as i64);
     let height =
         (a.y as i64 + a.height as i64).min(b.y as i64 + b.height as i64) - (a.y.max(b.y) as i64);
     width.max(0) * height.max(0)
@@ -112,7 +113,11 @@ pub fn monitor_for_rect(rect: WindowRect, monitors: &[Monitor]) -> Option<Monito
         .map(|(_, monitor)| monitor);
 
     best_overlap
-        .or_else(|| monitors.iter().min_by_key(|monitor| distance_to_center(rect, monitor.bounds)))
+        .or_else(|| {
+            monitors
+                .iter()
+                .min_by_key(|monitor| distance_to_center(rect, monitor.bounds))
+        })
         .cloned()
 }
 

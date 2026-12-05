@@ -152,7 +152,9 @@ impl<P: Platform> PendingDrop<P> {
             // The window may have been restored to another size since it was last
             // seen, so also compare it with where it started
             let moved = match (P::window_rect(&self.window), self.start_rect) {
-                (Ok(rect), Some(start)) => self.detector.observe(rect) || moved_between(start, rect),
+                (Ok(rect), Some(start)) => {
+                    self.detector.observe(rect) || moved_between(start, rect)
+                }
                 _ => false,
             };
             if !moved {

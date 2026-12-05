@@ -90,7 +90,10 @@ impl Settings {
     }
 
     /// Applies changes given as a partial settings object
-    fn with_changes(&self, changes: serde_json::Map<String, serde_json::Value>) -> Result<Self, String> {
+    fn with_changes(
+        &self,
+        changes: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, String> {
         let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
         let object = value.as_object_mut().ok_or("Settings are not an object")?;
         for (key, change) in changes {
@@ -259,12 +262,20 @@ mod tests {
     fn changes_are_validated() {
         let settings = Settings::default();
         let changed = settings
-            .with_changes(entries(json!({ "zone_drag_modifier_key": "alt" })).into_iter().collect())
+            .with_changes(
+                entries(json!({ "zone_drag_modifier_key": "alt" }))
+                    .into_iter()
+                    .collect(),
+            )
             .unwrap();
         assert_eq!(changed.zone_drag_modifier_key.as_deref(), Some("alt"));
 
         let cleared = changed
-            .with_changes(entries(json!({ "zone_drag_modifier_key": null })).into_iter().collect())
+            .with_changes(
+                entries(json!({ "zone_drag_modifier_key": null }))
+                    .into_iter()
+                    .collect(),
+            )
             .unwrap();
         assert_eq!(cleared.zone_drag_modifier_key, None);
 
@@ -273,7 +284,9 @@ mod tests {
             json!({ "auto_start": "yes" }),
             json!({ "no_such_setting": true }),
         ] {
-            assert!(settings.with_changes(entries(invalid).into_iter().collect()).is_err());
+            assert!(settings
+                .with_changes(entries(invalid).into_iter().collect())
+                .is_err());
         }
     }
 }

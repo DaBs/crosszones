@@ -10,6 +10,13 @@ mod zones;
 
 pub fn run() {
     tauri::Builder::default()
+        // First, so everything after it can log. Logs go to stdout and to a file in the
+        // platform's log directory, so problems can be diagnosed in release builds.
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -49,12 +56,14 @@ pub fn run() {
             }
 
             hotkeys::setup(app.handle());
-            tray::setup_tray(app.handle());
+            if let Err(e) = tray::setup_tray(app.handle()) {
+                log::error!("Failed to create the tray icon: {}", e);
+            }
             autostart::setup_autostart(app.handle());
 
             // Start drag detection
             if let Err(e) = drag_drop::start_drag_detection(app.handle()) {
-                eprintln!("Failed to start drag detection: {}", e);
+                log::error!("Failed to start drag detection: {}", e);
             }
 
             window::window::create_window(app);

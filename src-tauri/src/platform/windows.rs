@@ -5,9 +5,9 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, MONITORINFOF_PRIMARY, GetWindowInfo, GetWindowRect, IsZoomed, SetWindowPos,
-    ShowWindow, WindowFromPoint, GA_ROOT, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WINDOWINFO, WS_EX_TOPMOST,
+    GetAncestor, GetForegroundWindow, GetWindowInfo, GetWindowRect, IsZoomed, SetWindowPos,
+    ShowWindow, WindowFromPoint, GA_ROOT, HWND_NOTOPMOST, HWND_TOPMOST, MONITORINFOF_PRIMARY,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WINDOWINFO, WS_EX_TOPMOST,
 };
 
 use super::{label_safe, Monitor, Platform};
@@ -99,7 +99,11 @@ fn is_topmost(hwnd: HWND) -> bool {
 }
 
 fn set_topmost(hwnd: HWND, topmost: bool) {
-    let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let insert_after = if topmost {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
     let _ = unsafe {
         SetWindowPos(
             hwnd,
@@ -120,7 +124,11 @@ fn monitor_info(monitor: HMONITOR) -> Option<Monitor> {
     if !ok.as_bool() {
         return None;
     }
-    let name_len = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+    let name_len = info
+        .szDevice
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(info.szDevice.len());
     let name = String::from_utf16_lossy(&info.szDevice[..name_len]);
     Some(Monitor {
         id: label_safe(&name),

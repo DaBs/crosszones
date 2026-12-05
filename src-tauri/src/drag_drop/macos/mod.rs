@@ -67,11 +67,21 @@ enum UserInputEvent {
 
 fn to_user_input_event(event: &InputEvent) -> Option<UserInputEvent> {
     match (&event.data, &event.event_type) {
-        (InputEventData::Button(Button::Left), EventType::ButtonPress) => Some(UserInputEvent::ButtonDown),
-        (InputEventData::Button(Button::Left), EventType::ButtonRelease) => Some(UserInputEvent::ButtonUp),
+        (InputEventData::Button(Button::Left), EventType::ButtonPress) => {
+            Some(UserInputEvent::ButtonDown)
+        }
+        (InputEventData::Button(Button::Left), EventType::ButtonRelease) => {
+            Some(UserInputEvent::ButtonUp)
+        }
         (InputEventData::Position { x, y }, _) => Some(UserInputEvent::MouseMove { x: *x, y: *y }),
-        (InputEventData::Key(key), EventType::KeyPress) => Some(UserInputEvent::Key { key: *key, pressed: true }),
-        (InputEventData::Key(key), EventType::KeyRelease) => Some(UserInputEvent::Key { key: *key, pressed: false }),
+        (InputEventData::Key(key), EventType::KeyPress) => Some(UserInputEvent::Key {
+            key: *key,
+            pressed: true,
+        }),
+        (InputEventData::Key(key), EventType::KeyRelease) => Some(UserInputEvent::Key {
+            key: *key,
+            pressed: false,
+        }),
         _ => None,
     }
 }
@@ -108,16 +118,16 @@ pub fn start_drag_detection(app_handle: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     user_input
         .set_event_types(
-        [
-            EventType::MouseMove,
-            EventType::MouseDragged,
-            EventType::ButtonPress,
-            EventType::ButtonRelease,
-            EventType::KeyPress,
-            EventType::KeyRelease,
-        ]
-        .into_iter()
-        .collect(),
+            [
+                EventType::MouseMove,
+                EventType::MouseDragged,
+                EventType::ButtonPress,
+                EventType::ButtonRelease,
+                EventType::KeyPress,
+                EventType::KeyRelease,
+            ]
+            .into_iter()
+            .collect(),
         )
         .map_err(|e| e.to_string())?;
     user_input

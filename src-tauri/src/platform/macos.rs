@@ -68,7 +68,9 @@ impl Platform for MacOs {
         }
 
         // Fall back to the application's first window if none is focused
-        let windows = app.windows().map_err(|e| format!("Failed to get windows: {}", e))?;
+        let windows = app
+            .windows()
+            .map_err(|e| format!("Failed to get windows: {}", e))?;
         windows
             .iter()
             .next()

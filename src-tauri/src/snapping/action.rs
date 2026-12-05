@@ -121,12 +121,17 @@ mod tests {
         );
 
         let stored = json!(r#"{"action":"apply-zone","zone_number":3}"#);
-        assert_eq!(parse_stored_action(&stored).unwrap().action, LayoutAction::ApplyZone { zone_number: 3 });
+        assert_eq!(
+            parse_stored_action(&stored).unwrap().action,
+            LayoutAction::ApplyZone { zone_number: 3 }
+        );
 
         let stored = json!(r#"{"action":"activate-layout","layout_id":"layout-1"}"#);
         assert_eq!(
             parse_stored_action(&stored).unwrap().action,
-            LayoutAction::ActivateLayout { layout_id: "layout-1".to_string() }
+            LayoutAction::ActivateLayout {
+                layout_id: "layout-1".to_string()
+            }
         );
     }
 
@@ -155,7 +160,9 @@ mod tests {
         for action in [
             LayoutAction::RightHalf,
             LayoutAction::ApplyZone { zone_number: 7 },
-            LayoutAction::ActivateLayout { layout_id: "layout-1".to_string() },
+            LayoutAction::ActivateLayout {
+                layout_id: "layout-1".to_string(),
+            },
         ] {
             let stored = serialize_stored_action(&action).unwrap();
             let parsed = parse_stored_action(&serde_json::Value::String(stored)).unwrap();
@@ -176,7 +183,10 @@ mod tests {
             r#"{"action":"apply-zone","zone_number":2}"#
         );
         assert_eq!(
-            serialize_stored_action(&LayoutAction::ActivateLayout { layout_id: "abc".to_string() }).unwrap(),
+            serialize_stored_action(&LayoutAction::ActivateLayout {
+                layout_id: "abc".to_string()
+            })
+            .unwrap(),
             r#"{"action":"activate-layout","layout_id":"abc"}"#
         );
     }
