@@ -6,7 +6,6 @@ use core_graphics_types::geometry::{CGPoint, CGSize};
 use super::action::LayoutAction;
 use super::common::calculate_window_rect;
 use super::window_rect::WindowRect;
-use super::window_state::record_applied_rect;
 use core_foundation::base::{CFHash, TCFType};
 use crate::window::macos::{get_frontmost_window, get_screen_dimensions_for_window};
 
@@ -87,7 +86,7 @@ pub fn snap_window_with_element(
     let window_id = window_id(window);
 
     // Calculate new position and size based on the action
-    let new_rect = calculate_window_rect(
+    let plan = calculate_window_rect(
         &window_id,
         action,
         screen_dimensions,
@@ -96,13 +95,12 @@ pub fn snap_window_with_element(
     );
 
     // Apply the new position and size
-    set_window_rect(window, new_rect)?;
+    set_window_rect(window, plan.rect)?;
 
     // Remember where the window actually ended up (applications may adjust the size),
     // so a later snap can tell whether the user moved the window in between
-    if let Ok(applied) = get_window_rect(window) {
-        record_applied_rect(&window_id, applied);
-    }
+    let applied = get_window_rect(window).unwrap_or(plan.rect);
+    plan.commit(&window_id, applied);
 
     Ok(())
 }

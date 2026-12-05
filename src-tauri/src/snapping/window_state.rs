@@ -64,14 +64,6 @@ pub fn remove_snap_history(window_id: &str) -> Option<SnapHistory> {
     SNAP_HISTORY.lock().unwrap().remove(window_id)
 }
 
-/// Records where a window actually ended up after a snap. Applications may not accept
-/// the exact rect they were given (minimum sizes, size increments).
-pub fn record_applied_rect(window_id: &str, applied: WindowRect) {
-    if let Some(history) = SNAP_HISTORY.lock().unwrap().get_mut(window_id) {
-        history.last_snapped = applied;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

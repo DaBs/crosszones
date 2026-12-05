@@ -24,7 +24,6 @@ use windows::{
 use super::action::LayoutAction;
 use super::common::{calculate_window_rect, ScreenDimensions};
 use super::window_rect::WindowRect;
-use super::window_state::record_applied_rect;
 
 // Function to snap a window according to the specified layout action
 // Uses the foreground window by default
@@ -123,16 +122,17 @@ fn snap_window_internal(
     let window_id = format!("{:?}", hwnd.0);
 
     // Calculate new position and size based on the action
-    let mut new_rect = calculate_window_rect(
+    let plan = calculate_window_rect(
         &window_id,
         action,
         screen_dimensions,
         Some(current_rect),
         app_handle.as_ref(),
     );
+    let new_rect = plan.rect;
 
     // Add the effect of the invisible borders to get the correct position and size
-    new_rect = WindowRect {
+    let new_rect = WindowRect {
         x: new_rect.x - x_position_offset,
         y: new_rect.y - y_position_offset,
         width: new_rect.width + width_addition,
@@ -166,17 +166,17 @@ fn snap_window_internal(
     // Remember where the window actually ended up (applications may adjust the size),
     // so a later snap can tell whether the user moved the window in between
     let mut applied = RECT::default();
-    if unsafe { GetWindowRect(hwnd, &mut applied) }.is_ok() {
-        record_applied_rect(
-            &window_id,
-            WindowRect {
-                x: applied.left + x_position_offset,
-                y: applied.top + y_position_offset,
-                width: applied.right - applied.left - width_addition,
-                height: applied.bottom - applied.top - height_addition,
-            },
-        );
-    }
+    let applied = if unsafe { GetWindowRect(hwnd, &mut applied) }.is_ok() {
+        WindowRect {
+            x: applied.left + x_position_offset,
+            y: applied.top + y_position_offset,
+            width: applied.right - applied.left - width_addition,
+            height: applied.bottom - applied.top - height_addition,
+        }
+    } else {
+        plan.rect
+    };
+    plan.commit(&window_id, applied);
 
     Ok(())
 }

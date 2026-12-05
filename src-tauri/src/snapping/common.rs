@@ -25,6 +25,42 @@ fn find_active_zone(app_handle: Option<&tauri::AppHandle>, zone_number: u32) -> 
     })
 }
 
+/// How a snap changes the window's snap history once it has been applied
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum HistoryChange {
+    /// The window wasn't moved
+    None,
+    /// The window was snapped from this rect
+    Snapped { from: WindowRect },
+    /// The window was restored to where it was before it was snapped
+    Restored,
+}
+
+/// Where to put a window, and how to update its snap history once it is there
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapPlan {
+    pub rect: WindowRect,
+    history: HistoryChange,
+}
+
+impl SnapPlan {
+    /// Updates the window's snap history after the window was moved to `applied`, which
+    /// may differ slightly from `rect` (applications can adjust the size they are given).
+    /// Call this only once the window was moved, so a failed snap or restore can be retried.
+    pub fn commit(&self, window_id: &str, applied: WindowRect) {
+        match self.history {
+            HistoryChange::None => {}
+            HistoryChange::Snapped { from } => {
+                let history = history_after_snap(get_snap_history(window_id), from, applied);
+                set_snap_history(window_id, history);
+            }
+            HistoryChange::Restored => {
+                remove_snap_history(window_id);
+            }
+        }
+    }
+}
+
 /// Calculate the window position and size based on the layout action and screen dimensions.
 ///
 /// `screen` and `current_rect` are in absolute desktop coordinates, and so is the result.
@@ -34,7 +70,7 @@ pub fn calculate_window_rect(
     screen: ScreenDimensions,
     current_rect: Option<WindowRect>,
     app_handle: Option<&tauri::AppHandle>,
-) -> WindowRect {
+) -> SnapPlan {
     // Default to full screen if no current rect is provided
     let current = current_rect.unwrap_or(WindowRect {
         x: screen.x,
@@ -43,12 +79,21 @@ pub fn calculate_window_rect(
         height: screen.height,
     });
 
+    let unchanged = SnapPlan {
+        rect: current,
+        history: HistoryChange::None,
+    };
+
     // Restore returns the window to where it was before we started snapping it. The
     // stored rect is already absolute, and may be on another screen.
     if action == LayoutAction::Restore {
-        return remove_snap_history(window_id)
-            .map(|history| history.restore_rect)
-            .unwrap_or(current);
+        return match get_snap_history(window_id) {
+            Some(history) => SnapPlan {
+                rect: history.restore_rect,
+                history: HistoryChange::Restored,
+            },
+            None => unchanged,
+        };
     }
 
     let zone = match action {
@@ -61,12 +106,11 @@ pub fn calculate_window_rect(
 
     // Actions without a target (unknown zone, display actions not implemented yet)
     // leave the window where it is
-    let Some(target) = target else {
-        return current;
-    };
-
-    let history = history_after_snap(get_snap_history(window_id), current, target);
-    set_snap_history(window_id, history);
-
-    target
+    match target {
+        Some(target) => SnapPlan {
+            rect: target,
+            history: HistoryChange::Snapped { from: current },
+        },
+        None => unchanged,
+    }
 }
