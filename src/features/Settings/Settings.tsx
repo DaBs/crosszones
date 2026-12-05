@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
+import { enable as enableAutostart, disable as disableAutostart } from '@tauri-apps/plugin-autostart';
 import { Button } from '@/components/ui/button';
 import { getSettings, resetSettings, setSetting, SettingsKey } from '@/lib/store/settings';
 import { Settings as SettingsType } from '../../../src-tauri/bindings/Settings';
@@ -25,6 +26,12 @@ const CATEGORY_LABELS: Record<SettingCategory, string> = {
   [SettingCategory.Application]: 'Application',
   [SettingCategory.Zones]: 'Zones',
 };
+
+const DEFAULT_ZONE_OVERLAY_OPACITY = 0.25;
+
+/** A number setting's value, or the default when it's unset or not a number */
+const numberOrDefault = (value: unknown, defaultValue: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : defaultValue;
 
 const SETTINGS_SCHEMA: SettingDefinition[] = [
   {
@@ -100,6 +107,11 @@ export const Settings: React.FC = () => {
 
   const handleChange = async (key: SettingsKey, value: boolean | string | number) => {
     try {
+      // Apply "start at startup" right away, not only at the next launch. If the system
+      // refuses, keep the setting as it was.
+      if (key === 'auto_start') {
+        await (value ? enableAutostart() : disableAutostart());
+      }
       await setSetting(key, value);
       setSettings(prev => ({ ...prev, [key]: value }) as SettingsType);
     } catch (error) {
@@ -145,12 +157,12 @@ export const Settings: React.FC = () => {
                         min={0}
                         max={1}
                         step={0.05}
-                        value={Number(settings[setting.key]) ?? 0.25}
+                        value={numberOrDefault(settings[setting.key], DEFAULT_ZONE_OVERLAY_OPACITY)}
                         onChange={(e) => handleChange(setting.key, e.target.valueAsNumber)}
                         className="w-24 h-2 rounded-lg appearance-none cursor-pointer bg-secondary accent-primary"
                       />
                       <span className="text-sm tabular-nums w-8">
-                        {Math.round(((Number(settings[setting.key]) ?? 0.25) * 100))}%
+                        {Math.round(numberOrDefault(settings[setting.key], DEFAULT_ZONE_OVERLAY_OPACITY) * 100)}%
                       </span>
                     </div>
                   ) : (
@@ -170,6 +182,8 @@ export const Settings: React.FC = () => {
             onClick={async () => {
               try {
                 await resetSettings();
+                // "Start at startup" is off by default
+                await disableAutostart();
                 await loadSettings();
                 // Also clear all hotkeys
                 await invoke('clear_all_hotkeys');
