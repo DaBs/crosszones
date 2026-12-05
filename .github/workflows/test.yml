@@ -2,7 +2,7 @@ name: 'test'
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   pull_request:
 
 concurrency:
@@ -38,9 +38,11 @@ jobs:
         run: mkdir -p dist
         shell: bash
 
+      # On Windows this includes real-window tests (snapping/windows/tests.rs), which need the
+      # interactive desktop that GitHub-hosted Windows runners provide.
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --lib
+        run: cargo test --lib -- --nocapture
 
   frontend:
     runs-on: ubuntu-22.04

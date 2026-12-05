@@ -206,3 +206,6 @@ extern "system" fn enum_window_callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
     TRUE
 }
+
+#[cfg(test)]
+mod tests;
