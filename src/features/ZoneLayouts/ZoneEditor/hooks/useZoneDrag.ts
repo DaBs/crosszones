@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { Zone } from '@/types/zoneLayout';
-import { snapZoneEdges, moveZoneWithoutOverlap } from '@/features/ZoneLayouts/ZoneEditor/hooks/useZoneSnap';
+import { snapZonePosition, moveZoneWithoutOverlap } from '@/features/ZoneLayouts/ZoneEditor/hooks/useZoneSnap';
 
 interface UseZoneDragProps {
   zones: Zone[];
@@ -90,7 +90,7 @@ export function useZoneDrag({
 
         // Snap to other zones' boundaries (if enabled)
         if (snapEnabled) {
-          target = snapZoneEdges(target, prevZones, draggedZone);
+          target = snapZonePosition(target, prevZones, draggedZone);
         }
 
         // Move towards the target, stopping against other zones

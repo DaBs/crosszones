@@ -95,6 +95,36 @@ export function snapZoneEdges(
   };
 }
 
+/**
+ * Snap a zone that is being moved to other zones' boundaries, keeping its size: either
+ * edge along each axis can snap, and the nearer snap wins
+ */
+export function snapZonePosition(zone: Zone, zones: Zone[], excludeZoneId: string): Zone {
+  const snapPoints = getSnapPoints(zones, excludeZoneId);
+
+  const snapAxis = (start: number, size: number, points: number[]) => {
+    const end = start + size;
+    const leading = snapToPoint(start, points, SNAP_THRESHOLD);
+    const trailing = snapToPoint(end, points, SNAP_THRESHOLD);
+    const leadingSnaps = leading !== start;
+    const trailingSnaps = trailing !== end;
+
+    let snapped = start;
+    if (leadingSnaps && (!trailingSnaps || Math.abs(leading - start) <= Math.abs(trailing - end))) {
+      snapped = leading;
+    } else if (trailingSnaps) {
+      snapped = trailing - size;
+    }
+    return Math.max(0, Math.min(100 - size, snapped));
+  };
+
+  return {
+    ...zone,
+    x: snapAxis(zone.x, zone.width, snapPoints.x),
+    y: snapAxis(zone.y, zone.height, snapPoints.y),
+  };
+}
+
 // Tolerance for floating point comparisons of percentages
 const EPSILON = 1e-6;
 const MIN_ZONE_SIZE = 5;
