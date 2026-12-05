@@ -21,3 +21,6 @@ pub use macos::snap_window;
 
 #[cfg(target_os = "linux")]
 pub use linux::snap_window;
+
+#[cfg(test)]
+mod layout_tests;
