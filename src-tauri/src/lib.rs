@@ -27,6 +27,9 @@ pub fn run() {
             store::zone_layouts::get_zone_layout,
             store::zone_layouts::get_active_zone_layout_id,
             store::zone_layouts::set_active_zone_layout_id,
+            store::settings::get_settings,
+            store::settings::update_settings,
+            store::settings::reset_settings,
             zones::zone_layout_editor::get_all_screens,
             zones::zone_layout_editor::create_zone_editor_windows,
             zones::zone_layout_editor::destroy_all_editor_windows,
@@ -36,6 +39,10 @@ pub fn run() {
             zones::zone_layout_editor::get_editor_data,
         ])
         .setup(move |app| {
+            // Load stored state before anything reads it
+            store::settings::init(app.handle());
+            store::zone_layouts::init(app.handle());
+
             #[cfg(target_os = "macos")]
             {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);

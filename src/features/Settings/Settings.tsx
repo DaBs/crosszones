@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
-import { enable as enableAutostart, disable as disableAutostart } from '@tauri-apps/plugin-autostart';
 import { Button } from '@/components/ui/button';
-import { getSettings, resetSettings, setSetting, SettingsKey } from '@/lib/store/settings';
-import { Settings as SettingsType } from '../../../src-tauri/bindings/Settings';
+import { SettingsKey, useSettings } from '@/lib/settings';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { showError } from '@/lib/toast';
@@ -26,12 +24,6 @@ const CATEGORY_LABELS: Record<SettingCategory, string> = {
   [SettingCategory.Application]: 'Application',
   [SettingCategory.Zones]: 'Zones',
 };
-
-const DEFAULT_ZONE_OVERLAY_OPACITY = 0.25;
-
-/** A number setting's value, or the default when it's unset or not a number */
-const numberOrDefault = (value: unknown, defaultValue: number): number =>
-  typeof value === 'number' && Number.isFinite(value) ? value : defaultValue;
 
 const SETTINGS_SCHEMA: SettingDefinition[] = [
   {
@@ -79,28 +71,13 @@ const SETTINGS_SCHEMA: SettingDefinition[] = [
 ];
 
 export const Settings: React.FC = () => {
-  const [settings, setSettings] = useState<SettingsType>({} as SettingsType);
-  const [loading, setLoading] = useState(true);
+  const { settings, update, reset } = useSettings((error) => showError('Failed to load settings', error));
   // While "start at startup" is being changed or settings are being reset, those
-  // controls are disabled, so the system's state and the stored setting stay in step
+  // controls are disabled
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState('');
 
-
-  const loadSettings = async () => {
-    try {
-      const settings = await getSettings();
-      setSettings(Object.fromEntries(settings.map(([key, value]) => [key, value as any])) as SettingsType);
-      setLoading(false);
-    } catch (error) {
-      showError('Failed to load settings', error);
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadSettings();
-    
     getVersion()
       .then(setVersion)
       .catch(error => {
@@ -108,60 +85,36 @@ export const Settings: React.FC = () => {
       });
   }, []);
 
-  const handleAutoStartChange = async (enabled: boolean) => {
-    setBusy(true);
+  // The backend applies side effects (such as starting at login) and keeps the
+  // setting unchanged if they fail
+  const handleChange = async (key: SettingsKey, value: boolean | string | number) => {
+    const isAutoStart = key === 'auto_start';
+    if (isAutoStart) setBusy(true);
     try {
-      // Apply "start at startup" right away, not only at the next launch. If the system
-      // refuses, keep the setting as it was.
-      await (enabled ? enableAutostart() : disableAutostart());
-      try {
-        await setSetting('auto_start', enabled);
-      } catch (error) {
-        // Undo the change to the system, so it matches the stored setting again
-        await (enabled ? disableAutostart() : enableAutostart()).catch(() => {});
-        throw error;
-      }
-      setSettings(prev => ({ ...prev, auto_start: enabled }) as SettingsType);
+      await update({ [key]: value });
     } catch (error) {
       showError('Failed to update setting', error);
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleChange = async (key: SettingsKey, value: boolean | string | number) => {
-    if (key === 'auto_start') {
-      await handleAutoStartChange(value as boolean);
-      return;
-    }
-    try {
-      await setSetting(key, value);
-      setSettings(prev => ({ ...prev, [key]: value }) as SettingsType);
-    } catch (error) {
-      showError('Failed to update setting', error);
+      if (isAutoStart) setBusy(false);
     }
   };
 
   const handleReset = async () => {
     setBusy(true);
     try {
-      // "Start at startup" is off by default. Turn it off first: if the system refuses,
-      // nothing has been reset yet.
-      await disableAutostart();
-      await resetSettings();
+      await reset();
     } catch (error) {
       showError('Failed to reset settings', error);
       setBusy(false);
       return;
     }
 
-    // Finish the reset even if one of these steps fails
+    // Finish the reset even if this step fails
     try {
       await invoke('clear_all_hotkeys');
     } catch (error) {
       showError('Failed to clear hotkeys', error);
     }
-    await loadSettings();
     setBusy(false);
   };
 
@@ -173,7 +126,7 @@ export const Settings: React.FC = () => {
     return acc;
   }, {} as Record<string, SettingDefinition[]>);
 
-  if (loading) {
+  if (!settings) {
     return <div>Loading...</div>;
   }
 
@@ -203,17 +156,17 @@ export const Settings: React.FC = () => {
                         min={0}
                         max={1}
                         step={0.05}
-                        value={numberOrDefault(settings[setting.key], DEFAULT_ZONE_OVERLAY_OPACITY)}
+                        value={settings[setting.key] as number}
                         onChange={(e) => handleChange(setting.key, e.target.valueAsNumber)}
                         className="w-24 h-2 rounded-lg appearance-none cursor-pointer bg-secondary accent-primary"
                       />
                       <span className="text-sm tabular-nums w-8">
-                        {Math.round(numberOrDefault(settings[setting.key], DEFAULT_ZONE_OVERLAY_OPACITY) * 100)}%
+                        {Math.round((settings[setting.key] as number) * 100)}%
                       </span>
                     </div>
                   ) : (
                     <Checkbox
-                      checked={(setting.key === 'show_zone_drag_overlay' ? (settings[setting.key] ?? true) : settings[setting.key]) as boolean}
+                      checked={settings[setting.key] as boolean}
                       disabled={setting.key === 'auto_start' && busy}
                       onCheckedChange={(checked) => handleChange(setting.key, setting.type === 'boolean' ? checked as boolean : checked as string)}
                     />

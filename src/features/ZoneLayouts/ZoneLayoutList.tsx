@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -16,7 +16,7 @@ import { ZoneHotkeyInput } from './ZoneHotkeyInput';
 import { DeleteConfirmDialog } from './ZoneEditor/DeleteConfirmDialog';
 import { useActiveLayout } from './hooks/useActiveLayout';
 import { showError } from '@/lib/toast';
-import { getSetting, setSetting } from '@/lib/store/settings';
+import { useSettings } from '@/lib/settings';
 
 interface ZoneLayoutListProps {
   layouts: ZoneLayout[];
@@ -34,22 +34,11 @@ export const ZoneLayoutList: React.FC<ZoneLayoutListProps> = ({
   const [hotkeyRefreshKey, setHotkeyRefreshKey] = useState(0);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [layoutToDelete, setLayoutToDelete] = useState<string | null>(null);
-  const [dragModifierKey, setDragModifierKey] = useState<string | null>(null);
+  const { settings, update: updateSettings } = useSettings((error) =>
+    showError('Failed to load settings', error),
+  );
+  const dragModifierKey = settings?.zone_drag_modifier_key ?? null;
   const activeLayoutId = useActiveLayout();
-
-  useEffect(() => {
-    // Load drag modifier key setting
-    const loadDragModifierKey = async () => {
-      try {
-        const value = await getSetting('zone_drag_modifier_key');
-        setDragModifierKey(value as string | null);
-      } catch (error) {
-        // Setting might not exist yet, that's okay
-        setDragModifierKey(null);
-      }
-    };
-    loadDragModifierKey();
-  }, []);
 
   const handleHotkeyRefresh = () => {
     setHotkeyRefreshKey(prev => prev + 1);
@@ -103,8 +92,7 @@ export const ZoneLayoutList: React.FC<ZoneLayoutListProps> = ({
   const handleModifierKeyChange = async (value: string) => {
     const newValue = value === 'none' ? null : value;
     try {
-      await setSetting('zone_drag_modifier_key', newValue);
-      setDragModifierKey(newValue);
+      await updateSettings({ zone_drag_modifier_key: newValue });
     } catch (error) {
       showError('Failed to update drag modifier key', error);
     }

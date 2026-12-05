@@ -3,7 +3,7 @@ use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
 
-use crate::{store::settings::SettingsStore, window::PRIMARY_WINDOW_NAME};
+use crate::{store::settings, window::PRIMARY_WINDOW_NAME};
 
 pub fn create_window(app: &tauri::App) -> WebviewWindow {
     let mut window_builder =
@@ -30,12 +30,8 @@ pub fn create_window(app: &tauri::App) -> WebviewWindow {
         }
     };
 
-    let start_minimized = SettingsStore::new(app.handle())
-        .get_start_minimized()
-        .unwrap_or(false);
-
-    if !start_minimized {
-        window.show().unwrap();
+    if !settings::current(app.handle()).start_minimized {
+        let _ = window.show();
     }
 
     window

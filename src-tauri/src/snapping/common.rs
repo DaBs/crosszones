@@ -13,7 +13,7 @@ pub use crate::snapping::geometry::ScreenDimensions;
 
 /// Looks up a zone of the active zone layout by its number
 fn find_active_zone(app_handle: Option<&tauri::AppHandle>, zone_number: u32) -> Option<ZonePercentRect> {
-    let layout = zone_layouts::active_zone_layout(app_handle?).ok()??;
+    let layout = zone_layouts::active_zone_layout(app_handle?)?;
     let zone = layout.zones.iter().find(|z| z.number == zone_number)?;
 
     Some(ZonePercentRect {

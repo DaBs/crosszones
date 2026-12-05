@@ -2,14 +2,18 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": ["main", "crosszones", "zone-editor-*", "zone-overlay-*"],
+  "windows": [
+    "main",
+    "crosszones",
+    "zone-editor-*",
+    "zone-overlay-*"
+  ],
   "permissions": [
     "core:default",
     "user-input:default",
     "core:event:allow-listen",
     "core:event:allow-emit",
     "opener:default",
-    "store:default",
     "macos-permissions:default"
   ]
 }

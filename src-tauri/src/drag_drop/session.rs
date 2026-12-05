@@ -9,7 +9,7 @@ use crate::platform::Platform;
 use crate::snapping::action::LayoutAction;
 use crate::snapping::snap;
 use crate::snapping::window_rect::WindowRect;
-use crate::store::settings::SettingsStore;
+use crate::store::settings;
 use crate::store::zone_layouts;
 
 /// One press of the left mouse button, from button down to button up
@@ -33,10 +33,7 @@ pub struct DragSession<P: Platform> {
 
 /// The configured zone modifier key, if any
 pub fn modifier_key_setting(app_handle: &AppHandle) -> Option<String> {
-    SettingsStore::new(app_handle)
-        .get_zone_drag_modifier_key()
-        .ok()
-        .flatten()
+    settings::current(app_handle).zone_drag_modifier_key
 }
 
 impl<P: Platform> DragSession<P> {
@@ -173,7 +170,7 @@ fn drop_on_zone<P: Platform>(
     x: i32,
     y: i32,
 ) -> Result<(), String> {
-    let layout = zone_layouts::active_zone_layout(app_handle)?.ok_or("No active zone layout")?;
+    let layout = zone_layouts::active_zone_layout(app_handle).ok_or("No active zone layout")?;
     let monitor = P::monitor_for_window(window)?;
 
     if let Some(zone) = layout.get_zone_at_position(x, y, monitor.work_area) {

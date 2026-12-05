@@ -5,12 +5,11 @@ use crate::snapping::action::{
 };
 use crate::snapping::snap_window;
 use crate::store::hotkeys::HOTKEYS_STORE_NAME;
-use crate::store::settings::SettingsStore;
+use crate::store::settings;
 use crate::store::zone_layouts;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_store::StoreExt;
-use tauri::Emitter;
 
 fn open_store(
     app: &tauri::AppHandle,
@@ -82,17 +81,11 @@ fn handle_hotkey(app: &tauri::AppHandle, hotkey: &Shortcut) -> Result<(), String
     // Handle ActivateLayout action separately
     match &layout_action {
         LayoutAction::ActivateLayout { layout_id } => {
-            let _ = zone_layouts::set_active_zone_layout_id(
-                app.clone(),
-                Some(layout_id.clone()),
-            );
-
-            // Emit event to notify frontend of layout activation
-            let _ = app.emit("active-layout-changed", layout_id.clone());
+            zone_layouts::set_active_zone_layout_id(app.clone(), Some(layout_id.clone()))?;
 
             // Show notification if enabled
-            if let Ok(true) = SettingsStore::new(app).get_show_layout_activation_notification() {
-                if let Ok(Some(layout)) = zone_layouts::get_zone_layout(app.clone(), layout_id.clone()) {
+            if settings::current(app).show_layout_activation_notification {
+                if let Some(layout) = zone_layouts::get_zone_layout(app.clone(), layout_id.clone()) {
                     let _ = app
                         .notification()
                         .builder()

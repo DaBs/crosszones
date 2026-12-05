@@ -1,4 +1,4 @@
-use crate::store::settings::SettingsStore;
+use crate::store::settings;
 use crate::store::zone_layouts::{self, ZoneLayout};
 use crate::platform::Monitor;
 use crate::snapping::common::ScreenDimensions;
@@ -60,10 +60,7 @@ impl ZoneOverlay {
         let screen = monitor.work_area;
         let window_label = format!("zone-overlay-{}", monitor.id);
 
-        // Zone overlay opacity from settings (0.0–1.0), default 0.25
-        let opacity = SettingsStore::new(app_handle)
-            .get_zone_overlay_opacity()
-            .unwrap_or(0.25);
+        let opacity = settings::current(app_handle).zone_overlay_opacity;
 
         // Prepare overlay data for URL params and events
         let overlay_data = serde_json::json!({
@@ -226,14 +223,11 @@ fn send(command: OverlayCommand) {
 /// Shows the active zone layout on the given screen, unless the user turned the overlay off
 fn show_active_layout(app_handle: &tauri::AppHandle, monitor: &Monitor) {
     // Respect setting: don't show overlay if user disabled visual indicators
-    let show_overlay = SettingsStore::new(app_handle)
-        .get_show_zone_drag_overlay()
-        .unwrap_or(true);
-    if !show_overlay {
+    if !settings::current(app_handle).show_zone_drag_overlay {
         return;
     }
 
-    let Ok(Some(layout)) = zone_layouts::active_zone_layout(app_handle) else {
+    let Some(layout) = zone_layouts::active_zone_layout(app_handle) else {
         return;
     };
 
