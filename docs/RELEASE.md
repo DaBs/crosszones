@@ -1,27 +1,34 @@
 # Releasing a new version
 
-From an up-to-date `main` with a clean working tree, run one of:
+Releases run entirely in GitHub Actions:
+
+1. Go to **Actions → release → Run workflow**.
+2. Pick the branch (normally `main`) and the bump: `patch`, `minor` or `major`.
+   You can also type an exact version, e.g. `1.0.0`.
+3. Click **Run workflow**.
+
+From the command line, this does the same:
 
 ```bash
-npm run release:patch   # 0.2.1 -> 0.2.2
-npm run release:minor   # 0.2.1 -> 0.3.0
-npm run release:major   # 0.2.1 -> 1.0.0
+gh workflow run release.yml -f bump=patch
 ```
 
-That's it. The command:
+The workflow then:
 
-1. Bumps the version in `package.json` and syncs it to `src-tauri/Cargo.toml` and
-   `Cargo.lock` (`tauri.conf.json` reads it from `package.json`).
-2. Commits `chore: release X.Y.Z` and tags it `crosszones-vX.Y.Z`.
-3. Pushes the commit and the tag.
+1. Works out the next version from the latest `crosszones-vX.Y.Z` tag.
+2. Tags the commit and creates a draft GitHub release with notes generated from
+   the merged PRs since the last release.
+3. Builds macOS (Apple Silicon and Intel), Windows and Linux, and uploads the
+   installers to the release.
+4. Publishes the release once every build succeeds.
 
-Pushing the tag starts the `release` workflow. It creates a GitHub release with
-notes generated from the merged PRs and commits, builds macOS (Apple Silicon and
-Intel), Windows and Linux, and publishes the release once every build succeeds.
-If a build fails, the release stays a draft. Fix the problem, then re-run the
-failed jobs, or re-run the workflow from the Actions tab with the tag as input.
+If a build fails, the release stays a draft. Fix the problem in a new commit,
+then delete the draft release and its tag, and run the workflow again. For a
+flaky failure, just use **Re-run failed jobs**.
 
 ## Where the version lives
 
-`package.json` holds the version. Don't edit the version in `Cargo.toml` or
-`tauri.conf.json` by hand.
+The git tags hold the version. `package.json` on `main` stays at `0.0.0`; the
+workflow writes the real version into `package.json`, `Cargo.toml` and
+`Cargo.lock` during the build (`tauri.conf.json` reads it from `package.json`).
+Nothing needs to be committed to release.
