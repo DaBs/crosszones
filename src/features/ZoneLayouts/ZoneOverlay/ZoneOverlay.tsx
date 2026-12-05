@@ -25,6 +25,18 @@ interface ZoneOverlayProps {
 
 const DEFAULT_OVERLAY_OPACITY = 0.25;
 
+/**
+ * Decodes the URL-safe base64 (with or without padding) of UTF-8 text, as produced by
+ * the backend. `atob` alone only accepts standard base64 and returns Latin-1 text.
+ */
+function decodeBase64Url(input: string): string {
+  const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
 function ZoneOverlayComponent({ zone, hoveredZone, zIndex = 1, opacity = DEFAULT_OVERLAY_OPACITY }: ZoneOverlayProps) {
   const isHovered = hoveredZone === zone.id;
 
@@ -84,9 +96,7 @@ export function ZoneOverlay() {
     
     if (dataParam) {
       try {
-        // Decode base64 data
-        const decoded = atob(dataParam);
-        const data: OverlayData = JSON.parse(decoded);
+        const data: OverlayData = JSON.parse(decodeBase64Url(dataParam));
         setOverlayData(data);
       } catch (error) {
         console.error('Failed to parse overlay data from URL:', error);

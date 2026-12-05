@@ -1,3 +1,5 @@
+use crate::drag_drop::overlay::place_window;
+use crate::snapping::common::ScreenDimensions;
 use crate::store::zone_layouts::Zone;
 use display_info::DisplayInfo;
 use serde::{Deserialize, Serialize};
@@ -72,7 +74,7 @@ pub fn create_zone_editor_windows(
             .title(&format!("Zone Editor - {}", layout_name_clone))
             .inner_size(screen_width as f64, screen_height as f64)
             .position(screen_x as f64, screen_y as f64)
-            .visible(true)
+            .visible(false) // Shown once placed on its screen
             .resizable(false)
             .decorations(false)
             .skip_taskbar(true)
@@ -84,6 +86,22 @@ pub fn create_zone_editor_windows(
             }
 
             if let Ok(window) = window_builder.build() {
+                // The builder's size and position are logical units, but on Windows the
+                // screen bounds are physical pixels, so place the window explicitly
+                place_window(
+                    &window,
+                    ScreenDimensions {
+                        x: screen_x,
+                        y: screen_y,
+                        width: screen_width as i32,
+                        height: screen_height as i32,
+                    },
+                );
+                let _ = window.show();
+                if screen_idx == 0 {
+                    let _ = window.set_focus();
+                }
+
                 // Small delay to ensure navigation completes before emitting data
                 std::thread::sleep(std::time::Duration::from_millis(300));
 

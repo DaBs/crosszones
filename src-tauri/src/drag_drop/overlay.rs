@@ -6,11 +6,37 @@ use serde_json;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::sync::Mutex;
+#[cfg(not(target_os = "windows"))]
+use tauri::{LogicalPosition, LogicalSize};
+#[cfg(target_os = "windows")]
+use tauri::{PhysicalPosition, PhysicalSize};
 use tauri::{Emitter, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use base64::{engine::general_purpose::URL_SAFE, Engine as _};
 
 static OVERLAY_WINDOWS: LazyLock<Mutex<HashMap<String, WebviewWindow>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Moves and sizes a window to cover the given screen area.
+///
+/// Screen dimensions are physical pixels on Windows (from the monitor APIs) and points
+/// on macOS, so they are applied in the matching unit. The window builder's size and
+/// position are always logical, which is wrong on Windows at display scaling above 100%.
+pub(crate) fn place_window(window: &WebviewWindow, screen: ScreenDimensions) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window.set_position(PhysicalPosition::new(screen.x, screen.y));
+        let _ = window.set_size(PhysicalSize::new(
+            screen.width.max(1) as u32,
+            screen.height.max(1) as u32,
+        ));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window.set_position(LogicalPosition::new(screen.x as f64, screen.y as f64));
+        let _ = window.set_size(LogicalSize::new(screen.width as f64, screen.height as f64));
+    }
+}
 
 pub struct ZoneOverlay;
 
@@ -28,13 +54,20 @@ impl ZoneOverlay {
         // Hide existing overlay if any
         self.hide()?;
 
-        // Find screen index for window label
+        // Find screen index for window label. `screen` may be a work area (on Windows it
+        // excludes the taskbar), so match the display that contains its center instead
+        // of comparing bounds exactly.
         let screens = DisplayInfo::all().map_err(|e| format!("Failed to get screens: {}", e))?;
+        let center_x = screen.x + screen.width / 2;
+        let center_y = screen.y + screen.height / 2;
         let screen_idx = screens
             .iter()
-            .enumerate()
-            .find(|(_, s)| s.x == screen.x && s.y == screen.y && s.width == screen.width as u32 && s.height == screen.height as u32)
-            .map(|(idx, _)| idx)
+            .position(|s| {
+                center_x >= s.x
+                    && center_x < s.x + s.width as i32
+                    && center_y >= s.y
+                    && center_y < s.y + s.height as i32
+            })
             .unwrap_or(0);
 
         let window_label = format!("zone-overlay-{}", screen_idx);
@@ -100,10 +133,14 @@ impl ZoneOverlay {
 
         // Get the window (either existing or newly created)
         if let Some(window) = windows.get(&window_label) {
+            // An existing window may have been created for different bounds (another
+            // work area, a changed resolution or taskbar), so place it every time
+            place_window(window, screen);
+
             // Send overlay data via event (works for both new and existing windows)
             // For new windows: URL params provide initial data, event provides updates/redundancy
             // For existing windows: event provides the data
-            let _ = window.emit("overlay-data", &overlay_data);
+            let _ = window.emit_to(window.label(), "overlay-data", &overlay_data);
             
             // Show the window
             let _ = window.show();
@@ -134,7 +171,7 @@ impl ZoneOverlay {
             // Emit virtual cursor position event for hover effects
             // The webview can't receive real mouse events because the window is above it,
             // so we emit the cursor position as a virtual cursor event
-            let _ = window.emit("virtual-cursor", serde_json::json!({ "x": x, "y": y }));
+            let _ = window.emit_to(window.label(), "virtual-cursor", serde_json::json!({ "x": x, "y": y }));
         }
 
         Ok(())
