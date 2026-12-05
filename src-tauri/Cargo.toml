@@ -1,7 +1,7 @@
 [package]
 name = "crosszones"
 version = "0.0.0"
-description = "A Tauri App"
+description = "Cross-platform window snapping and zones"
 authors = ["you"]
 edition = "2021"
 
@@ -23,22 +23,15 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
-strum = "0.27.1"
-strum_macros = "0.27.1"
-tauri-plugin-persisted-scope = "2"
 tauri-plugin-macos-permissions = "2.2.0"
 
-tokio = { version = "1", features = ["full"] }
 tauri-plugin-store = "2"
-tauri-plugin-fs = "2"
 thiserror = "2.0.12"
 tauri-plugin-os = "2"
 ts-rs = "11.0.1"
 display-info = "0.5.4"
 tauri-plugin-notification = "2"
-tauri-plugin-decorum = "1.1.1"
 tauri-plugin-user-input = "0.1"
-rdev = { git = "https://github.com/Narsil/rdev.git", rev = "c14f2dc" }
 monio = "0.1.1"
 
 [target.'cfg(any(target_os = "windows"))'.dependencies]
