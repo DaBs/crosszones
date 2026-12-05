@@ -146,6 +146,9 @@ jobs:
         run: cd src-tauri && cargo test export_bindings
 
       - uses: tauri-apps/tauri-action@v0
+        env:
+          # tauri-action reads GITHUB_TOKEN, not the GH_TOKEN set for the gh CLI.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
           args: ${{ matrix.args }}
