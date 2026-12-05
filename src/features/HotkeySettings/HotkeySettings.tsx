@@ -93,10 +93,8 @@ export const HotkeySettings: React.FC = () => {
         return;
       }
 
-      // Unregister existing hotkey for this action
-      await invoke('unregister_hotkey_action', { action: actionPayload });
-      
-      // Register new hotkey
+      // Assign the new hotkey. This replaces the action's previous hotkey, and fails
+      // without changing anything if the shortcut belongs to another action.
       await invoke('register_hotkey_action', { shortcut, action: actionPayload });
       
       updateHotkey(config, shortcut);
