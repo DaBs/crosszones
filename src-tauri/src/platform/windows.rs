@@ -232,3 +232,6 @@ impl Platform for Windows {
         set_topmost(window.handle(), false);
     }
 }
+
+#[cfg(test)]
+mod tests;

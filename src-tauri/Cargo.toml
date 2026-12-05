@@ -36,7 +36,7 @@ tauri-plugin-user-input = "0.1"
 monio = "0.1.1"
 
 [target.'cfg(any(target_os = "windows"))'.dependencies]
-windows = { version = "0.61.1", features = ["Graphics", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.61.1", features = ["Graphics", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_System_LibraryLoader"] }
 willhook = "0.6.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]

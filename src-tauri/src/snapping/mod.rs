@@ -10,6 +10,9 @@ use common::calculate_window_rect;
 
 pub use geometry::ScreenDimensions;
 
+#[cfg(test)]
+mod layout_tests;
+
 /// Snaps the frontmost window
 pub fn snap_window(
     action: LayoutAction,
