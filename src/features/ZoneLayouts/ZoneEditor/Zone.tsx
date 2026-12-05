@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 
 const RESIZE_HANDLES: ResizeHandle[] = Object.values(ResizeHandle);
 
+const DRAGGED_ZONE_Z_INDEX = 1000;
+
 interface ZoneProps {
   zone: Zone;
   hoveredZone: string | null;
@@ -60,8 +62,9 @@ export function ZoneComponent({
   }, [zone.width, zone.height, containerRef]);
 
   const getZoneStyle = (): React.CSSProperties => {
-    // Use provided z-index, but override with 100 if dragged or resizing
-    const finalZIndex = isDraggedOrResizing ? 100 : zIndex;
+    // Use provided z-index, but keep the zone being dragged or resized above all others
+    // (their z-indices start at 100 and grow with the number of zones)
+    const finalZIndex = isDraggedOrResizing ? DRAGGED_ZONE_Z_INDEX : zIndex;
     
     return {
       left: `${zone.x}%`,

@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
+use tauri::Emitter;
 use tauri_plugin_store::StoreExt;
 use ts_rs::TS;
 
+use crate::snapping::action::LayoutAction;
 use crate::snapping::common::ScreenDimensions;
 
 pub const ZONE_LAYOUTS_STORE_NAME: &str = "zone_layouts.json";
@@ -118,6 +120,13 @@ pub fn delete_zone_layout(app: tauri::AppHandle, layout_id: String) -> Result<()
     store
         .save()
         .map_err(|e| format!("Failed to save store: {}", e))?;
+
+    // Don't leave the deleted layout active, or a shortcut that activates it
+    if get_active_zone_layout_id(app.clone())?.as_deref() == Some(layout_id.as_str()) {
+        set_active_zone_layout_id(app.clone(), None)?;
+        let _ = app.emit("active-layout-changed", None::<String>);
+    }
+    crate::hotkeys::remove_hotkeys_for_action(&app, &LayoutAction::ActivateLayout(layout_id))?;
 
     Ok(())
 }

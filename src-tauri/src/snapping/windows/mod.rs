@@ -5,8 +5,8 @@ use windows::{
         Graphics::{
             Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
             Gdi::{
-                GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromWindow, LOGPIXELSY, MONITORINFO,
-                MONITOR_DEFAULTTONEAREST,
+                GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, LOGPIXELSY,
+                MONITORINFO, MONITOR_DEFAULTTONEAREST,
             },
         },
         System::Threading::GetCurrentProcessId,
@@ -91,6 +91,7 @@ fn snap_window_internal(
     // Get the DPI for the monitor
     let monitor_dc = unsafe { GetDC(Some(hwnd)) };
     let monitor_dpi = unsafe { GetDeviceCaps(Some(monitor_dc), LOGPIXELSY) };
+    unsafe { ReleaseDC(Some(hwnd), monitor_dc) };
 
     // Get the DPI for the window
     let dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -121,16 +122,17 @@ fn snap_window_internal(
     let window_id = format!("{:?}", hwnd.0);
 
     // Calculate new position and size based on the action
-    let mut new_rect = calculate_window_rect(
+    let plan = calculate_window_rect(
         &window_id,
         action,
         screen_dimensions,
         Some(current_rect),
         app_handle.as_ref(),
     );
+    let new_rect = plan.rect;
 
     // Add the effect of the invisible borders to get the correct position and size
-    new_rect = WindowRect {
+    let new_rect = WindowRect {
         x: new_rect.x - x_position_offset,
         y: new_rect.y - y_position_offset,
         width: new_rect.width + width_addition,
@@ -160,6 +162,21 @@ fn snap_window_internal(
     if !result.is_ok() {
         return Err("Failed to set window position".to_string());
     }
+
+    // Remember where the window actually ended up (applications may adjust the size),
+    // so a later snap can tell whether the user moved the window in between
+    let mut applied = RECT::default();
+    let applied = if unsafe { GetWindowRect(hwnd, &mut applied) }.is_ok() {
+        WindowRect {
+            x: applied.left + x_position_offset,
+            y: applied.top + y_position_offset,
+            width: applied.right - applied.left - width_addition,
+            height: applied.bottom - applied.top - height_addition,
+        }
+    } else {
+        plan.rect
+    };
+    plan.commit(&window_id, applied);
 
     Ok(())
 }

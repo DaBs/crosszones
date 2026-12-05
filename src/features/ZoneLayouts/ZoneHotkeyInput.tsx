@@ -47,10 +47,8 @@ export const ZoneHotkeyInput: React.FC<ZoneHotkeyInputProps> = ({ layoutId, onRe
           // Use new ActionPayload structure
           const action = getActionPayload();
           
-          // Unregister existing hotkey for this action if any
-          await invoke('unregister_hotkey_action', { action });
-          
-          // Register new hotkey
+          // Assign the new hotkey. This replaces the layout's previous hotkey, and fails
+          // without changing anything if the shortcut belongs to another action.
           await invoke('register_hotkey_action', { shortcut: newShortcut, action });
           
           setShortcut(newShortcut);

@@ -96,58 +96,154 @@ export function snapZoneEdges(
 }
 
 /**
- * Check if two zones overlap
+ * Snap a zone that is being moved to other zones' boundaries, keeping its size: either
+ * edge along each axis can snap, and the nearer snap wins
  */
-function zonesOverlap(zone1: Zone, zone2: Zone): boolean {
+export function snapZonePosition(zone: Zone, zones: Zone[], excludeZoneId: string): Zone {
+  const snapPoints = getSnapPoints(zones, excludeZoneId);
+
+  const snapAxis = (start: number, size: number, points: number[]) => {
+    const end = start + size;
+    const leading = snapToPoint(start, points, SNAP_THRESHOLD);
+    const trailing = snapToPoint(end, points, SNAP_THRESHOLD);
+    const leadingSnaps = leading !== start;
+    const trailingSnaps = trailing !== end;
+
+    let snapped = start;
+    if (leadingSnaps && (!trailingSnaps || Math.abs(leading - start) <= Math.abs(trailing - end))) {
+      snapped = leading;
+    } else if (trailingSnaps) {
+      snapped = trailing - size;
+    }
+    return Math.max(0, Math.min(100 - size, snapped));
+  };
+
+  return {
+    ...zone,
+    x: snapAxis(zone.x, zone.width, snapPoints.x),
+    y: snapAxis(zone.y, zone.height, snapPoints.y),
+  };
+}
+
+// Tolerance for floating point comparisons of percentages
+const EPSILON = 1e-6;
+const MIN_ZONE_SIZE = 5;
+
+function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+  return aStart < bEnd - EPSILON && aEnd > bStart + EPSILON;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * Check if two zones overlap (touching edges don't count)
+ */
+export function zonesOverlap(zone1: Zone, zone2: Zone): boolean {
   return (
-    zone1.x < zone2.x + zone2.width &&
-    zone1.x + zone1.width > zone2.x &&
-    zone1.y < zone2.y + zone2.height &&
-    zone1.y + zone1.height > zone2.y
+    rangesOverlap(zone1.x, zone1.x + zone1.width, zone2.x, zone2.x + zone2.width) &&
+    rangesOverlap(zone1.y, zone1.y + zone1.height, zone2.y, zone2.y + zone2.height)
   );
 }
 
 /**
- * Adjust zone position to prevent overlaps with other zones
+ * Zones that can block a zone: all others, except any it already overlaps (so existing
+ * overlaps don't trap it)
  */
-export function preventOverlaps(zone: Zone, zones: Zone[], excludeZoneId: string): Zone {
-  let adjustedZone = { ...zone };
+function blockingZones(zone: Zone, zones: Zone[], excludeZoneId: string): Zone[] {
+  return zones.filter((other) => other.id !== excludeZoneId && !zonesOverlap(zone, other));
+}
 
-  // Check for overlaps with each other zone
-  for (const otherZone of zones) {
-    if (otherZone.id === excludeZoneId) continue;
+/**
+ * Moves a zone from its current position towards (targetX, targetY), stopping against
+ * other zones and the container instead of overlapping them. It moves horizontally
+ * first, then vertically, so the zone slides along the edges it runs into.
+ */
+export function moveZoneWithoutOverlap(
+  zone: Zone,
+  targetX: number,
+  targetY: number,
+  zones: Zone[],
+  excludeZoneId: string
+): Zone {
+  const others = blockingZones(zone, zones, excludeZoneId);
 
-    if (zonesOverlap(adjustedZone, otherZone)) {
-      // Try snapping left edge to other zone's right edge
-      if (adjustedZone.x < otherZone.x + otherZone.width && adjustedZone.x + adjustedZone.width > otherZone.x) {
-        const distanceToRight = Math.abs(adjustedZone.x - (otherZone.x + otherZone.width));
-        const distanceToLeft = Math.abs((adjustedZone.x + adjustedZone.width) - otherZone.x);
-
-        if (distanceToRight < distanceToLeft && distanceToRight < SNAP_THRESHOLD) {
-          adjustedZone.x = otherZone.x + otherZone.width;
-        } else if (distanceToLeft < SNAP_THRESHOLD) {
-          adjustedZone.x = otherZone.x - adjustedZone.width;
-        }
-      }
-
-      // Try snapping top edge to other zone's bottom edge
-      if (adjustedZone.y < otherZone.y + otherZone.height && adjustedZone.y + adjustedZone.height > otherZone.y) {
-        const distanceToBottom = Math.abs(adjustedZone.y - (otherZone.y + otherZone.height));
-        const distanceToTop = Math.abs((adjustedZone.y + adjustedZone.height) - otherZone.y);
-
-        if (distanceToBottom < distanceToTop && distanceToBottom < SNAP_THRESHOLD) {
-          adjustedZone.y = otherZone.y + otherZone.height;
-        } else if (distanceToTop < SNAP_THRESHOLD) {
-          adjustedZone.y = otherZone.y - adjustedZone.height;
-        }
-      }
-
-      // Clamp to bounds after adjustment
-      adjustedZone.x = Math.max(0, Math.min(100 - adjustedZone.width, adjustedZone.x));
-      adjustedZone.y = Math.max(0, Math.min(100 - adjustedZone.height, adjustedZone.y));
+  let x = clamp(targetX, 0, 100 - zone.width);
+  for (const other of others) {
+    if (!rangesOverlap(zone.y, zone.y + zone.height, other.y, other.y + other.height)) continue;
+    if (x > zone.x && other.x >= zone.x + zone.width - EPSILON) {
+      x = Math.min(x, other.x - zone.width);
+    } else if (x < zone.x && other.x + other.width <= zone.x + EPSILON) {
+      x = Math.max(x, other.x + other.width);
     }
   }
 
-  return adjustedZone;
+  let y = clamp(targetY, 0, 100 - zone.height);
+  for (const other of others) {
+    if (!rangesOverlap(x, x + zone.width, other.x, other.x + other.width)) continue;
+    if (y > zone.y && other.y >= zone.y + zone.height - EPSILON) {
+      y = Math.min(y, other.y - zone.height);
+    } else if (y < zone.y && other.y + other.height <= zone.y + EPSILON) {
+      y = Math.max(y, other.y + other.height);
+    }
+  }
+
+  return { ...zone, x, y };
 }
 
+/**
+ * Limits a resize so the zone doesn't grow into other zones: each edge that moves
+ * outwards stops at the first zone in its way. `previous` is the zone before this step,
+ * `proposed` the resized zone. Returns `previous` if no valid size remains.
+ */
+export function resizeZoneWithoutOverlap(
+  previous: Zone,
+  proposed: Zone,
+  zones: Zone[],
+  excludeZoneId: string
+): Zone {
+  const others = blockingZones(previous, zones, excludeZoneId);
+
+  let left = Math.max(0, proposed.x);
+  let right = Math.min(100, proposed.x + proposed.width);
+  let top = Math.max(0, proposed.y);
+  let bottom = Math.min(100, proposed.y + proposed.height);
+
+  // The area the zone spans before and after the resize, along each axis
+  const spanLeft = Math.min(left, previous.x);
+  const spanRight = Math.max(right, previous.x + previous.width);
+  const spanTop = Math.min(top, previous.y);
+  const spanBottom = Math.max(bottom, previous.y + previous.height);
+
+  for (const other of others) {
+    const otherRight = other.x + other.width;
+    const otherBottom = other.y + other.height;
+
+    if (rangesOverlap(spanTop, spanBottom, other.y, otherBottom)) {
+      if (left < previous.x && otherRight <= previous.x + EPSILON) left = Math.max(left, otherRight);
+      if (right > previous.x + previous.width && other.x >= previous.x + previous.width - EPSILON) {
+        right = Math.min(right, other.x);
+      }
+    }
+
+    if (rangesOverlap(spanLeft, spanRight, other.x, otherRight)) {
+      if (top < previous.y && otherBottom <= previous.y + EPSILON) top = Math.max(top, otherBottom);
+      if (bottom > previous.y + previous.height && other.y >= previous.y + previous.height - EPSILON) {
+        bottom = Math.min(bottom, other.y);
+      }
+    }
+  }
+
+  const resized: Zone = { ...proposed, x: left, y: top, width: right - left, height: bottom - top };
+
+  if (
+    resized.width < MIN_ZONE_SIZE - EPSILON ||
+    resized.height < MIN_ZONE_SIZE - EPSILON ||
+    others.some((other) => zonesOverlap(resized, other))
+  ) {
+    return previous;
+  }
+
+  return resized;
+}
