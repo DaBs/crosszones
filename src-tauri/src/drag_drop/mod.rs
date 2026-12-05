@@ -1,5 +1,9 @@
+// Linux has no input hook yet, so nothing starts a drag there
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
 pub mod move_detection;
 pub mod overlay;
+pub mod session;
 
 #[cfg(target_os = "windows")]
 pub mod windows;

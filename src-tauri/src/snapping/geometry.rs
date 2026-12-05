@@ -79,7 +79,8 @@ pub fn is_reachable(rect: WindowRect, screens: &[ScreenDimensions]) -> bool {
         let left = rect.x.max(screen.x) as i64;
         let right = (rect.x as i64 + rect.width as i64).min(screen.x as i64 + screen.width as i64);
         let top = rect.y.max(screen.y) as i64;
-        let bottom = (rect.y as i64 + rect.height as i64).min(screen.y as i64 + screen.height as i64);
+        let bottom =
+            (rect.y as i64 + rect.height as i64).min(screen.y as i64 + screen.height as i64);
         let min_width = MIN_VISIBLE.min(rect.width) as i64;
         let min_height = MIN_VISIBLE.min(rect.height) as i64;
         right - left >= min_width && bottom - top >= min_height
@@ -346,7 +347,7 @@ pub fn relative_target_rect(
             height: screen.height,
         },
         // Zone coordinates are percentages (0-100) of the screen
-        LayoutAction::ApplyZone(_) => {
+        LayoutAction::ApplyZone { .. } => {
             let zone = zone?;
             WindowRect {
                 x: ((zone.x / 100.0) * screen.width as f64) as i32,
@@ -358,7 +359,7 @@ pub fn relative_target_rect(
         LayoutAction::Restore
         | LayoutAction::NextDisplay
         | LayoutAction::PreviousDisplay
-        | LayoutAction::ActivateLayout(_) => return None,
+        | LayoutAction::ActivateLayout { .. } => return None,
     };
 
     Some(rect)
@@ -419,13 +420,23 @@ mod tests {
 
     #[test]
     fn left_half_on_monitor_with_negative_coordinates_stays_on_that_monitor() {
-        let result = snap(LayoutAction::LeftHalf, LEFT, rect(-1500, 100, 800, 600), None);
+        let result = snap(
+            LayoutAction::LeftHalf,
+            LEFT,
+            rect(-1500, 100, 800, 600),
+            None,
+        );
         assert_eq!(result, Some(rect(-1920, 0, 960, 1080)));
     }
 
     #[test]
     fn right_half_on_secondary_monitor() {
-        let result = snap(LayoutAction::RightHalf, RIGHT, rect(2000, 100, 800, 600), None);
+        let result = snap(
+            LayoutAction::RightHalf,
+            RIGHT,
+            rect(2000, 100, 800, 600),
+            None,
+        );
         assert_eq!(result, Some(rect(2880, 0, 960, 1080)));
     }
 
@@ -437,16 +448,31 @@ mod tests {
             width: 50.0,
             height: 100.0,
         };
-        let result = snap(LayoutAction::ApplyZone(1), RIGHT, rect(2000, 100, 800, 600), Some(zone));
+        let result = snap(
+            LayoutAction::ApplyZone { zone_number: 1 },
+            RIGHT,
+            rect(2000, 100, 800, 600),
+            Some(zone),
+        );
         assert_eq!(result, Some(rect(2880, 0, 960, 1080)));
 
-        let result = snap(LayoutAction::ApplyZone(1), TOP_TASKBAR, rect(10, 100, 800, 600), Some(zone));
+        let result = snap(
+            LayoutAction::ApplyZone { zone_number: 1 },
+            TOP_TASKBAR,
+            rect(10, 100, 800, 600),
+            Some(zone),
+        );
         assert_eq!(result, Some(rect(960, 40, 960, 1040)));
     }
 
     #[test]
     fn missing_zone_produces_no_target() {
-        let result = snap(LayoutAction::ApplyZone(3), PRIMARY, rect(10, 10, 100, 100), None);
+        let result = snap(
+            LayoutAction::ApplyZone { zone_number: 3 },
+            PRIMARY,
+            rect(10, 10, 100, 100),
+            None,
+        );
         assert_eq!(result, None);
     }
 
@@ -463,7 +489,12 @@ mod tests {
         let result = snap(LayoutAction::MoveDown, RIGHT, current, None);
         assert_eq!(result, Some(rect(2000, 480, 800, 600)));
 
-        let result = snap(LayoutAction::MoveRight, LEFT, rect(-1800, 100, 800, 600), None);
+        let result = snap(
+            LayoutAction::MoveRight,
+            LEFT,
+            rect(-1800, 100, 800, 600),
+            None,
+        );
         assert_eq!(result, Some(rect(-1000, 100, 800, 600)));
     }
 
@@ -475,7 +506,12 @@ mod tests {
 
     #[test]
     fn work_area_offset_is_respected() {
-        let result = snap(LayoutAction::TopHalf, TOP_TASKBAR, rect(10, 100, 800, 600), None);
+        let result = snap(
+            LayoutAction::TopHalf,
+            TOP_TASKBAR,
+            rect(10, 100, 800, 600),
+            None,
+        );
         assert_eq!(result, Some(rect(0, 40, 1920, 520)));
     }
 
@@ -504,7 +540,9 @@ mod tests {
             LayoutAction::Restore,
             LayoutAction::NextDisplay,
             LayoutAction::PreviousDisplay,
-            LayoutAction::ActivateLayout("layout".to_string()),
+            LayoutAction::ActivateLayout {
+                layout_id: "layout".to_string(),
+            },
         ] {
             assert_eq!(snap(action, PRIMARY, rect(10, 10, 100, 100), None), None);
         }
@@ -518,9 +556,13 @@ mod tests {
             width: 50.0,
             height: 1e20,
         };
-        let relative =
-            relative_target_rect(&LayoutAction::ApplyZone(1), RIGHT, rect(0, 0, 800, 600), Some(zone))
-                .unwrap();
+        let relative = relative_target_rect(
+            &LayoutAction::ApplyZone { zone_number: 1 },
+            RIGHT,
+            rect(0, 0, 800, 600),
+            Some(zone),
+        )
+        .unwrap();
         let target = constrain_to_screen(to_absolute(relative, RIGHT), RIGHT);
         assert_eq!(target, rect(1920 + 960, 0, 960, 1080));
     }
@@ -539,4 +581,3 @@ mod tests {
         assert!(!is_reachable(rect(100, 2000, 800, 600), &screens));
     }
 }
-

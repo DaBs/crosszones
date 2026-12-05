@@ -1,7 +1,7 @@
 //! Real-window integration tests for the Windows snapping backend.
 //!
 //! Each test creates a real top-level Win32 window, snaps it through the production entry
-//! point (`snap_window_with_handle`), then asks DWM where the *visible* frame ended up. This
+//! point (`snapping::snap` with the Windows platform), then asks DWM where the *visible* frame ended up. This
 //! exercises the parts the pure geometry tests can't: invisible resize borders, maximized
 //! windows, DPI awareness and the monitor work area.
 //!
@@ -26,8 +26,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 
-use super::snap_window_with_handle;
+use super::{Hwnd, Windows};
 use crate::snapping::action::LayoutAction as A;
+use crate::snapping::snap;
 use crate::snapping::window_rect::WindowRect;
 
 /// Tests share the desktop (and the snapping restore store), so run them one at a time.
@@ -85,7 +86,7 @@ impl TestWindow {
     }
 
     fn snap(&self, action: A) {
-        snap_window_with_handle(action.clone(), None, self.0)
+        snap::<Windows>(action.clone(), None, &Hwnd(self.0 .0 as isize))
             .unwrap_or_else(|e| panic!("snap {:?} failed: {}", action, e));
         pump_messages();
     }

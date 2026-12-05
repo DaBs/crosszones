@@ -38,7 +38,7 @@ jobs:
         run: mkdir -p dist
         shell: bash
 
-      # On Windows this includes real-window tests (snapping/windows/tests.rs), which need the
+      # On Windows this includes real-window tests (platform/windows/tests.rs), which need the
       # interactive desktop that GitHub-hosted Windows runners provide.
       - name: cargo test
         working-directory: src-tauri

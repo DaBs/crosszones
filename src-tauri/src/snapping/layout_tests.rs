@@ -4,7 +4,9 @@
 //! `geometry.rs` and `window_state.rs`. These tests complement them and run identically on
 //! Windows, macOS and Linux.
 
-use crate::snapping::action::{ActionPayload, LayoutAction as A};
+use crate::snapping::action::{
+    parse_stored_action, serialize_stored_action, LayoutAction as A,
+};
 use crate::snapping::geometry::{
     constrain_to_screen, relative_target_rect, to_absolute, to_screen_relative, ScreenDimensions,
 };
@@ -86,36 +88,36 @@ fn odd_sized_screen_halves_do_not_overlap() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Action payloads (the JSON contract between the frontend/hotkey store and Rust)
+// Actions (the JSON contract between the frontend/hotkey store and Rust)
 // ---------------------------------------------------------------------------------------------
 
 #[test]
 fn action_payload_round_trips() {
-    for action in fixed_layouts()
-        .into_iter()
-        .map(|(a, _)| a)
-        .chain([A::Restore, A::MoveLeft, A::ApplyZone(3), A::ActivateLayout("abc".into())])
-    {
-        let payload = ActionPayload::try_from(action.clone()).expect("serialize");
-        let back = A::try_from(payload).expect("deserialize");
-        assert_eq!(back, action);
+    for action in fixed_layouts().into_iter().map(|(a, _)| a).chain([
+        A::Restore,
+        A::MoveLeft,
+        A::ApplyZone { zone_number: 3 },
+        A::ActivateLayout { layout_id: "abc".into() },
+    ]) {
+        let stored = serialize_stored_action(&action).expect("serialize");
+        let back = parse_stored_action(&serde_json::Value::String(stored)).expect("deserialize");
+        assert_eq!(back.action, action);
     }
 }
 
 #[test]
 fn action_payload_uses_kebab_case() {
-    let p = ActionPayload::try_from(A::FirstTwoThirds).unwrap();
-    assert_eq!(p.action, "first-two-thirds");
-    let p = ActionPayload::try_from(A::ApplyZone(4)).unwrap();
-    assert_eq!((p.action.as_str(), p.zone_number), ("apply-zone", Some(4)));
+    assert_eq!(A::FirstTwoThirds.name(), "first-two-thirds");
+    let value = serde_json::to_value(A::ApplyZone { zone_number: 4 }).unwrap();
+    assert_eq!(value, serde_json::json!({ "action": "apply-zone", "zone_number": 4 }));
 }
 
 #[test]
 fn action_payload_rejects_bad_input() {
-    let bad = |action: &str| ActionPayload { action: action.into(), zone_number: None, layout_id: None };
-    assert!(A::try_from(bad("not-an-action")).is_err());
-    assert!(A::try_from(bad("apply-zone")).is_err());
-    assert!(A::try_from(bad("activate-layout")).is_err());
+    let bad = |action: &str| serde_json::from_value::<A>(serde_json::json!({ "action": action }));
+    assert!(bad("not-an-action").is_err());
+    assert!(bad("apply-zone").is_err());
+    assert!(bad("activate-layout").is_err());
 }
 
 // ---------------------------------------------------------------------------------------------

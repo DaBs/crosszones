@@ -33,7 +33,7 @@ cargo test --lib
 
 ## 2. Platform integration tests (the real cross-platform E2E)
 
-**Windows: in place.** See `src-tauri/src/snapping/windows/tests.rs`. These run as part of
+**Windows: in place.** See `src-tauri/src/platform/windows/tests.rs`. These run as part of
 `cargo test --lib` on `windows-latest` and cover:
 
 - standard and borderless windows snapped through a series of layouts
@@ -41,11 +41,12 @@ cargo test --lib
 - snapping a maximized window
 - Restore
 
-Not yet covered: non-100% DPI scaling. Runners are fixed at 96 DPI, so the `dpi_scale` branch in
-`snapping/windows` always sees `1.0`.
+Not yet covered: non-100% DPI scaling. Runners are fixed at 96 DPI. The invisible borders are
+measured per edge in physical pixels (`platform/windows.rs`), with no DPI scaling, so scaling
+should not change the result, but this isn't verified in CI.
 
 Each test runs as one process. It creates a real native window, calls the *real* platform entry
-point (`snap_window_with_handle` on Windows, `snap_window_with_element` on macOS), then asks the OS
+point (`snapping::snap` with that OS's `Platform` implementation), then asks the OS
 where the window actually ended up. This is where past bugs like the DWM border offsets, DPI
 scaling and maximized-window restore would have shown up.
 

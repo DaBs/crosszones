@@ -1,16 +1,15 @@
 use std::str::FromStr;
 
 use crate::snapping::action::{
-    parse_stored_action, serialize_stored_action, ActionPayload, LayoutAction,
+    parse_stored_action, serialize_stored_action, LayoutAction,
 };
 use crate::snapping::snap_window;
 use crate::store::hotkeys::HOTKEYS_STORE_NAME;
-use crate::store::settings::SettingsStore;
+use crate::store::settings;
 use crate::store::zone_layouts;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_store::StoreExt;
-use tauri::Emitter;
 
 fn open_store(
     app: &tauri::AppHandle,
@@ -25,7 +24,7 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
     let store = match open_store(&app) {
         Ok(store) => store,
         Err(e) => {
-            eprintln!("{}", e);
+            log::error!("{}", e);
             return;
         }
     };
@@ -36,7 +35,7 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
         let shortcut = match Shortcut::from_str(&shortcut_str) {
             Ok(shortcut) => shortcut,
             Err(e) => {
-                eprintln!("Skipping invalid stored hotkey {}: {}", shortcut_str, e);
+                log::warn!("Skipping invalid stored hotkey {}: {}", shortcut_str, e);
                 continue;
             }
         };
@@ -44,29 +43,29 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
         let stored = match parse_stored_action(&value) {
             Ok(stored) => stored,
             Err(e) => {
-                eprintln!("Skipping hotkey {}: {}", shortcut_str, e);
+                log::warn!("Skipping hotkey {}: {}", shortcut_str, e);
                 continue;
             }
         };
 
         if stored.is_legacy {
-            match serialize_stored_action(stored.action) {
+            match serialize_stored_action(&stored.action) {
                 Ok(action_str) => {
                     store.set(shortcut_str.clone(), action_str);
                     migrated = true;
                 }
-                Err(e) => eprintln!("Failed to migrate hotkey {}: {}", shortcut_str, e),
+                Err(e) => log::warn!("Failed to migrate hotkey {}: {}", shortcut_str, e),
             }
         }
 
         if let Err(e) = app.global_shortcut().register(shortcut) {
-            eprintln!("Failed to register hotkey {}: {}", shortcut_str, e);
+            log::warn!("Failed to register hotkey {}: {}", shortcut_str, e);
         }
     }
 
     if migrated {
         if let Err(e) = store.save() {
-            eprintln!("Failed to save migrated hotkeys: {}", e);
+            log::warn!("Failed to save migrated hotkeys: {}", e);
         }
     }
 }
@@ -81,31 +80,23 @@ fn handle_hotkey(app: &tauri::AppHandle, hotkey: &Shortcut) -> Result<(), String
 
     // Handle ActivateLayout action separately
     match &layout_action {
-        LayoutAction::ActivateLayout(layout_id) => {
-            let _ = zone_layouts::set_active_zone_layout_id(
-                app.clone(),
-                Some(layout_id.clone()),
-            );
-
-            // Emit event to notify frontend of layout activation
-            let _ = app.emit("active-layout-changed", layout_id.clone());
+        LayoutAction::ActivateLayout { layout_id } => {
+            zone_layouts::set_active_zone_layout_id(app.clone(), Some(layout_id.clone()))?;
 
             // Show notification if enabled
-            let settings_store = SettingsStore::new(app);
-            if let Ok(store) = settings_store {
-                if let Ok(true) = store.get_show_layout_activation_notification() {
-                    // Get layout name for notification
-                    if let Ok(Some(layout)) = zone_layouts::get_zone_layout(app.clone(), layout_id.clone()) {
-                        let _ = app.notification().builder()
-                            .title("Zone Layout Activated")
-                            .body(&format!("Active layout: {}", layout.name))
-                            .show();
-                    }
+            if settings::current(app).show_layout_activation_notification {
+                if let Some(layout) = zone_layouts::get_zone_layout(app.clone(), layout_id.clone()) {
+                    let _ = app
+                        .notification()
+                        .builder()
+                        .title("Zone Layout Activated")
+                        .body(format!("Active layout: {}", layout.name))
+                        .show();
                 }
             }
         }
         _ => {
-            snap_window(layout_action, Some(app.clone()))?;
+            snap_window(layout_action, Some(app))?;
         }
     }
 
@@ -120,7 +111,7 @@ pub fn setup(app_handle: &tauri::AppHandle) {
                     return;
                 }
                 if let Err(e) = handle_hotkey(app, hotkey) {
-                    eprintln!("Failed to handle hotkey {}: {}", hotkey, e);
+                    log::warn!("Failed to handle hotkey {}: {}", hotkey, e);
                 }
             })
             .build(),
@@ -137,11 +128,11 @@ pub fn setup(app_handle: &tauri::AppHandle) {
 pub fn register_hotkey_action(
     app: tauri::AppHandle,
     shortcut: String,
-    action: ActionPayload,
+    action: LayoutAction,
 ) -> Result<(), String> {
     let shortcut = Shortcut::from_str(&shortcut).map_err(|e| e.to_string())?;
-    let layout_action: LayoutAction = action.try_into()?;
-    let action_str = serialize_stored_action(layout_action.clone())?;
+    let layout_action = action;
+    let action_str = serialize_stored_action(&layout_action)?;
     let shortcut_key = shortcut.to_string();
 
     let shortcut_manager = app.global_shortcut();
@@ -153,9 +144,10 @@ pub fn register_hotkey_action(
             // Already assigned to this action: still remove any other shortcut it has
             Ok(stored) if stored.action == layout_action => {}
             Ok(stored) => {
-                let payload: Result<ActionPayload, String> = stored.action.try_into();
-                let name = payload.map(|p| p.action).unwrap_or_default();
-                return Err(format!("This shortcut is already assigned to \"{}\"", name));
+                return Err(format!(
+                    "This shortcut is already assigned to \"{}\"",
+                    stored.action.name()
+                ));
             }
             // An unreadable entry doesn't belong to any action: it can be replaced
             Err(_) => {}
@@ -219,9 +211,8 @@ pub fn remove_hotkeys_for_action(app: &tauri::AppHandle, action: &LayoutAction) 
 }
 
 #[tauri::command]
-pub fn unregister_hotkey_action(app: tauri::AppHandle, action: ActionPayload) -> Result<(), String> {
-    let layout_action: LayoutAction = action.try_into()?;
-    remove_hotkeys_for_action(&app, &layout_action)
+pub fn unregister_hotkey_action(app: tauri::AppHandle, action: LayoutAction) -> Result<(), String> {
+    remove_hotkeys_for_action(&app, &action)
 }
 
 #[tauri::command]
@@ -234,7 +225,7 @@ pub fn get_all_hotkeys(app: tauri::AppHandle) -> Result<Vec<(String, String)>, S
         .into_iter()
         .filter_map(|(shortcut, value)| {
             let stored = parse_stored_action(&value).ok()?;
-            let action_str = serialize_stored_action(stored.action).ok()?;
+            let action_str = serialize_stored_action(&stored.action).ok()?;
             Some((shortcut, action_str))
         })
         .collect();

@@ -1,8 +1,7 @@
-use crate::store::settings::SettingsStore;
+use crate::store::settings;
 use crate::store::zone_layouts::{self, ZoneLayout};
+use crate::platform::Monitor;
 use crate::snapping::common::ScreenDimensions;
-use display_info::DisplayInfo;
-use serde_json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -52,34 +51,16 @@ impl ZoneOverlay {
         &self,
         app_handle: &tauri::AppHandle,
         layout: &ZoneLayout,
-        screen: ScreenDimensions,
+        monitor: &Monitor,
     ) -> Result<(), String> {
         // Hide existing overlay if any
         self.hide()?;
 
-        // Find screen index for window label. `screen` may be a work area (on Windows it
-        // excludes the taskbar), so match the display that contains its center instead
-        // of comparing bounds exactly.
-        let screens = DisplayInfo::all().map_err(|e| format!("Failed to get screens: {}", e))?;
-        let center_x = screen.x + screen.width / 2;
-        let center_y = screen.y + screen.height / 2;
-        let screen_idx = screens
-            .iter()
-            .position(|s| {
-                center_x >= s.x
-                    && center_x < s.x + s.width as i32
-                    && center_y >= s.y
-                    && center_y < s.y + s.height as i32
-            })
-            .unwrap_or(0);
+        // Zones are percentages of the work area, so the overlay covers exactly that
+        let screen = monitor.work_area;
+        let window_label = format!("zone-overlay-{}", monitor.id);
 
-        let window_label = format!("zone-overlay-{}", screen_idx);
-
-        // Zone overlay opacity from settings (0.0–1.0), default 0.25
-        let opacity = SettingsStore::new(app_handle)
-            .ok()
-            .and_then(|s| s.get_zone_overlay_opacity().ok())
-            .unwrap_or(0.25);
+        let opacity = settings::current(app_handle).zone_overlay_opacity;
 
         // Prepare overlay data for URL params and events
         let overlay_data = serde_json::json!({
@@ -185,7 +166,7 @@ impl ZoneOverlay {
 enum OverlayCommand {
     Show {
         app_handle: tauri::AppHandle,
-        screen: ScreenDimensions,
+        monitor: Monitor,
         request: u64,
     },
     Hide,
@@ -211,7 +192,7 @@ static OVERLAY_WORKER: LazyLock<Mutex<Sender<OverlayCommand>>> = LazyLock::new(|
             match command {
                 OverlayCommand::Show {
                     app_handle,
-                    screen,
+                    monitor,
                     request,
                 } => {
                     // Skip requests that are already outdated
@@ -220,7 +201,7 @@ static OVERLAY_WORKER: LazyLock<Mutex<Sender<OverlayCommand>>> = LazyLock::new(|
                     {
                         continue;
                     }
-                    show_active_layout(&app_handle, screen);
+                    show_active_layout(&app_handle, &monitor);
                     // The cursor may have moved to another zone while the overlay was hidden
                     if let Some((x, y)) = *LAST_CURSOR.lock().unwrap() {
                         let _ = OVERLAY.update_mouse_position(x, y);
@@ -240,26 +221,18 @@ fn send(command: OverlayCommand) {
 }
 
 /// Shows the active zone layout on the given screen, unless the user turned the overlay off
-fn show_active_layout(app_handle: &tauri::AppHandle, screen: ScreenDimensions) {
+fn show_active_layout(app_handle: &tauri::AppHandle, monitor: &Monitor) {
     // Respect setting: don't show overlay if user disabled visual indicators
-    let show_overlay = SettingsStore::new(app_handle)
-        .ok()
-        .and_then(|s| s.get_show_zone_drag_overlay().ok())
-        .unwrap_or(true);
-    if !show_overlay {
+    if !settings::current(app_handle).show_zone_drag_overlay {
         return;
     }
 
-    let Ok(Some(active_layout_id)) = zone_layouts::get_active_zone_layout_id(app_handle.clone())
-    else {
-        return;
-    };
-    let Ok(Some(layout)) = zone_layouts::get_zone_layout(app_handle.clone(), active_layout_id) else {
+    let Some(layout) = zone_layouts::active_zone_layout(app_handle) else {
         return;
     };
 
-    if let Err(e) = OVERLAY.show(app_handle, &layout, screen) {
-        eprintln!("Failed to show zone overlay: {}", e);
+    if let Err(e) = OVERLAY.show(app_handle, &layout, monitor) {
+        log::warn!("Failed to show zone overlay: {}", e);
     }
 }
 
@@ -268,15 +241,15 @@ pub fn is_show_requested() -> bool {
     SHOW_REQUESTED.load(Ordering::SeqCst)
 }
 
-/// Shows the overlay for the current drag on the given screen. Does nothing if it has
+/// Shows the overlay for the current drag on the given monitor. Does nothing if it has
 /// already been requested.
-pub fn request_show(app_handle: &tauri::AppHandle, screen: ScreenDimensions) {
+pub fn request_show(app_handle: &tauri::AppHandle, monitor: Monitor) {
     if SHOW_REQUESTED.swap(true, Ordering::SeqCst) {
         return;
     }
     send(OverlayCommand::Show {
         app_handle: app_handle.clone(),
-        screen,
+        monitor,
         request: REQUEST_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1,
     });
 }

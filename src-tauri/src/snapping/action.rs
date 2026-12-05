@@ -1,8 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-// Define the layout action types
+/// An action a hotkey (or a zone drop) performs.
+///
+/// Serialized as `{"action":"left-half"}`, `{"action":"apply-zone","zone_number":2}` or
+/// `{"action":"activate-layout","layout_id":"..."}`. This is the format the frontend
+/// sends and compares against, and the format stored in the hotkeys store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "action", rename_all = "kebab-case")]
 pub enum LayoutAction {
     LeftHalf,
     RightHalf,
@@ -48,90 +52,23 @@ pub enum LayoutAction {
     TopRightThird,
     BottomLeftThird,
     BottomRightThird,
-    ApplyZone(u32),
-    ActivateLayout(String),
+    ApplyZone { zone_number: u32 },
+    ActivateLayout { layout_id: String },
 }
 
-// Wrapper structure for consistent JSON format with action field
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ActionPayload {
-    pub action: String, // The action type in kebab-case
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub zone_number: Option<u32>, // For ApplyZone
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub layout_id: Option<String>, // For ActivateLayout
-}
-
-impl TryFrom<ActionPayload> for LayoutAction {
-    type Error = String;
-
-    fn try_from(payload: ActionPayload) -> Result<Self, Self::Error> {
-        // Handle special cases with associated data
-        match payload.action.as_str() {
-            "apply-zone" => {
-                if let Some(zone_num) = payload.zone_number {
-                    Ok(LayoutAction::ApplyZone(zone_num))
-                } else {
-                    Err("apply-zone action requires zone_number".to_string())
-                }
-            }
-            "activate-layout" => {
-                if let Some(layout_id) = payload.layout_id {
-                    Ok(LayoutAction::ActivateLayout(layout_id))
-                } else {
-                    Err("activate-layout action requires layout_id".to_string())
-                }
-            }
-            // For simple variants, use serde to deserialize the action string
-            action_str => {
-                serde_json::from_str(&format!("\"{}\"", action_str))
-                    .map_err(|e| format!("Unknown action: {}", e))
-            }
-        }
+impl LayoutAction {
+    /// The action's name, as used in the serialized form (for example "left-half")
+    pub fn name(&self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|value| value.get("action")?.as_str().map(str::to_string))
+            .unwrap_or_default()
     }
 }
 
-
-// TODO: This is smelly in how it serializes and deserializes. It should be replaced with better serde serialization if possible.
-impl TryFrom<LayoutAction> for ActionPayload {
-    type Error = String;
-
-    fn try_from(action: LayoutAction) -> Result<Self, Self::Error> {
-        // Serialize the enum to JSON and parse it
-        let json_str = serde_json::to_string(&action).map_err(|e| format!("Failed to serialize action: {}", e))?;
-        
-        // Try to parse as a simple string variant first
-        if let Ok(action_name) = serde_json::from_str::<String>(&json_str) {
-            return Ok(ActionPayload { action: action_name, zone_number: None, layout_id: None });
-        }
-        
-        // Otherwise, it's an object variant - parse it
-        let json_value: serde_json::Value = serde_json::from_str(&json_str).map_err(|e| format!("Failed to parse action: {}", e))?;
-        let obj = json_value.as_object().ok_or("Failed to get object from action")?;
-        
-        // Get the first (and only) key-value pair
-        let (action_name, value) = obj.iter().next().ok_or("Failed to get action name")?;
-        
-        match action_name.as_str() {
-            "apply-zone" => Ok(ActionPayload {
-                action: "apply-zone".to_string(),
-                zone_number: value.as_u64().map(|v| v as u32),
-                layout_id: None,
-            }),
-            "activate-layout" => Ok(ActionPayload {
-                action: "activate-layout".to_string(),
-                zone_number: None,
-                layout_id: value.as_str().map(|s| s.to_string()),
-            }),
-            _ => Err(format!("Unexpected action variant: {}", action_name)),
-        }
-    }
-}
-
-/// Serializes an action in the format stored in the hotkeys store (ActionPayload JSON)
-pub fn serialize_stored_action(action: LayoutAction) -> Result<String, String> {
-    let payload: ActionPayload = action.try_into()?;
-    serde_json::to_string(&payload).map_err(|e| format!("Failed to serialize action: {}", e))
+/// Serializes an action in the format stored in the hotkeys store
+pub fn serialize_stored_action(action: &LayoutAction) -> Result<String, String> {
+    serde_json::to_string(action).map_err(|e| format!("Failed to serialize action: {}", e))
 }
 
 /// A hotkey action as read from the hotkeys store
@@ -143,7 +80,7 @@ pub struct StoredAction {
     pub is_legacy: bool,
 }
 
-/// Parses an action from the hotkeys store. Accepts the current ActionPayload JSON format
+/// Parses an action from the hotkeys store. Accepts the current JSON format
 /// (`{"action":"left-half"}`) as well as the plain action names stored by older versions.
 pub fn parse_stored_action(value: &serde_json::Value) -> Result<StoredAction, String> {
     let stored = value
@@ -151,21 +88,18 @@ pub fn parse_stored_action(value: &serde_json::Value) -> Result<StoredAction, St
         .ok_or_else(|| format!("Stored hotkey action is not a string: {}", value))?;
 
     if stored.trim_start().starts_with('{') {
-        let payload: ActionPayload = serde_json::from_str(stored)
+        let action = serde_json::from_str(stored)
             .map_err(|e| format!("Invalid stored hotkey action {}: {}", stored, e))?;
         return Ok(StoredAction {
-            action: payload.try_into()?,
+            action,
             is_legacy: false,
         });
     }
 
-    let payload = ActionPayload {
-        action: stored.to_string(),
-        zone_number: None,
-        layout_id: None,
-    };
+    let action = serde_json::from_value(serde_json::json!({ "action": stored }))
+        .map_err(|e| format!("Unknown action {}: {}", stored, e))?;
     Ok(StoredAction {
-        action: payload.try_into()?,
+        action,
         is_legacy: true,
     })
 }
@@ -187,12 +121,17 @@ mod tests {
         );
 
         let stored = json!(r#"{"action":"apply-zone","zone_number":3}"#);
-        assert_eq!(parse_stored_action(&stored).unwrap().action, LayoutAction::ApplyZone(3));
+        assert_eq!(
+            parse_stored_action(&stored).unwrap().action,
+            LayoutAction::ApplyZone { zone_number: 3 }
+        );
 
         let stored = json!(r#"{"action":"activate-layout","layout_id":"layout-1"}"#);
         assert_eq!(
             parse_stored_action(&stored).unwrap().action,
-            LayoutAction::ActivateLayout("layout-1".to_string())
+            LayoutAction::ActivateLayout {
+                layout_id: "layout-1".to_string()
+            }
         );
     }
 
@@ -220,10 +159,12 @@ mod tests {
     fn serialized_actions_round_trip() {
         for action in [
             LayoutAction::RightHalf,
-            LayoutAction::ApplyZone(7),
-            LayoutAction::ActivateLayout("layout-1".to_string()),
+            LayoutAction::ApplyZone { zone_number: 7 },
+            LayoutAction::ActivateLayout {
+                layout_id: "layout-1".to_string(),
+            },
         ] {
-            let stored = serialize_stored_action(action.clone()).unwrap();
+            let stored = serialize_stored_action(&action).unwrap();
             let parsed = parse_stored_action(&serde_json::Value::String(stored)).unwrap();
             assert_eq!(parsed.action, action);
             assert!(!parsed.is_legacy);
@@ -234,15 +175,18 @@ mod tests {
     fn serialized_format_matches_the_frontend() {
         // The frontend finds a hotkey's action by comparing these exact strings
         assert_eq!(
-            serialize_stored_action(LayoutAction::LeftHalf).unwrap(),
+            serialize_stored_action(&LayoutAction::LeftHalf).unwrap(),
             r#"{"action":"left-half"}"#
         );
         assert_eq!(
-            serialize_stored_action(LayoutAction::ApplyZone(2)).unwrap(),
+            serialize_stored_action(&LayoutAction::ApplyZone { zone_number: 2 }).unwrap(),
             r#"{"action":"apply-zone","zone_number":2}"#
         );
         assert_eq!(
-            serialize_stored_action(LayoutAction::ActivateLayout("abc".to_string())).unwrap(),
+            serialize_stored_action(&LayoutAction::ActivateLayout {
+                layout_id: "abc".to_string()
+            })
+            .unwrap(),
             r#"{"action":"activate-layout","layout_id":"abc"}"#
         );
     }
