@@ -1,4 +1,3 @@
-use serde_json::Value;
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_autostart::ManagerExt;
 
@@ -10,7 +9,7 @@ pub fn setup_autostart(app_handle: &tauri::AppHandle) {
         None,
     ));
 
-    let settings = SettingsStore::new(app_handle).unwrap();
+    let settings = SettingsStore::new(app_handle);
 
     let autostart_manager = app_handle.autolaunch();
 

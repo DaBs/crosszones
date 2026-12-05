@@ -13,9 +13,7 @@ pub use crate::snapping::geometry::ScreenDimensions;
 
 /// Looks up a zone of the active zone layout by its number
 fn find_active_zone(app_handle: Option<&tauri::AppHandle>, zone_number: u32) -> Option<ZonePercentRect> {
-    let app = app_handle?;
-    let active_layout_id = zone_layouts::get_active_zone_layout_id(app.clone()).ok()??;
-    let layout = zone_layouts::get_zone_layout(app.clone(), active_layout_id).ok()??;
+    let layout = zone_layouts::active_zone_layout(app_handle?).ok()??;
     let zone = layout.zones.iter().find(|z| z.number == zone_number)?;
 
     Some(ZonePercentRect {
@@ -24,23 +22,6 @@ fn find_active_zone(app_handle: Option<&tauri::AppHandle>, zone_number: u32) -> 
         width: zone.width,
         height: zone.height,
     })
-}
-
-/// The screens that are connected now, in the same coordinates as window rects
-fn connected_screens() -> Vec<ScreenDimensions> {
-    display_info::DisplayInfo::all()
-        .map(|displays| {
-            displays
-                .into_iter()
-                .map(|display| ScreenDimensions {
-                    x: display.x,
-                    y: display.y,
-                    width: display.width as i32,
-                    height: display.height as i32,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// How a snap changes the window's snap history once it has been applied
@@ -82,11 +63,13 @@ impl SnapPlan {
 /// Calculate the window position and size based on the layout action and screen dimensions.
 ///
 /// `screen` and `current_rect` are in absolute desktop coordinates, and so is the result.
+/// `connected_screens` are the bounds of all connected monitors.
 pub fn calculate_window_rect(
     window_id: &str,
     action: LayoutAction,
     screen: ScreenDimensions,
     current_rect: Option<WindowRect>,
+    connected_screens: &[ScreenDimensions],
     app_handle: Option<&tauri::AppHandle>,
 ) -> SnapPlan {
     // Default to full screen if no current rect is provided
@@ -109,8 +92,9 @@ pub fn calculate_window_rect(
             return unchanged;
         };
         // The screen the window was on may have been disconnected since
-        let screens = connected_screens();
-        let rect = if screens.is_empty() || is_reachable(history.restore_rect, &screens) {
+        let rect = if connected_screens.is_empty()
+            || is_reachable(history.restore_rect, connected_screens)
+        {
             history.restore_rect
         } else {
             constrain_to_screen(history.restore_rect, screen)

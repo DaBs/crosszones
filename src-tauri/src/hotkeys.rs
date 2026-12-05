@@ -91,21 +91,19 @@ fn handle_hotkey(app: &tauri::AppHandle, hotkey: &Shortcut) -> Result<(), String
             let _ = app.emit("active-layout-changed", layout_id.clone());
 
             // Show notification if enabled
-            let settings_store = SettingsStore::new(app);
-            if let Ok(store) = settings_store {
-                if let Ok(true) = store.get_show_layout_activation_notification() {
-                    // Get layout name for notification
-                    if let Ok(Some(layout)) = zone_layouts::get_zone_layout(app.clone(), layout_id.clone()) {
-                        let _ = app.notification().builder()
-                            .title("Zone Layout Activated")
-                            .body(&format!("Active layout: {}", layout.name))
-                            .show();
-                    }
+            if let Ok(true) = SettingsStore::new(app).get_show_layout_activation_notification() {
+                if let Ok(Some(layout)) = zone_layouts::get_zone_layout(app.clone(), layout_id.clone()) {
+                    let _ = app
+                        .notification()
+                        .builder()
+                        .title("Zone Layout Activated")
+                        .body(format!("Active layout: {}", layout.name))
+                        .show();
                 }
             }
         }
         _ => {
-            snap_window(layout_action, Some(app.clone()))?;
+            snap_window(layout_action, Some(app))?;
         }
     }
 

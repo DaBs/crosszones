@@ -30,8 +30,7 @@ pub fn create_window(app: &tauri::App) -> WebviewWindow {
         }
     };
 
-    let start_minimized = SettingsStore::new(&app.handle())
-        .unwrap()
+    let start_minimized = SettingsStore::new(app.handle())
         .get_start_minimized()
         .unwrap_or(false);
 

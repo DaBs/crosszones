@@ -47,10 +47,10 @@ pub enum SettingsError {
 }
 
 impl SettingsStore {
-    pub fn new(app_handle: &tauri::AppHandle) -> Result<Self, SettingsError> {
-        Ok(Self {
+    pub fn new(app_handle: &tauri::AppHandle) -> Self {
+        Self {
             app_handle: app_handle.clone(),
-        })
+        }
     }
 
     /// Save all settings

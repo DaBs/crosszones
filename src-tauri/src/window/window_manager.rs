@@ -23,7 +23,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     // Get a handle to the app so we can get the global state.
     let app_handle = window.app_handle();
 
-    let settings = SettingsStore::new(&app_handle).unwrap();
+    let settings = SettingsStore::new(app_handle);
 
     if let WindowEvent::CloseRequested { api, .. } = event {
         let should_close_to_system_tray = settings.get_close_to_system_tray().unwrap_or(false);

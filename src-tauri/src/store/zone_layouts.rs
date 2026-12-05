@@ -31,6 +31,14 @@ pub struct ZoneLayout {
     pub screen_height: Option<u32>,
 }
 
+/// The active zone layout, if one is active and exists
+pub fn active_zone_layout(app: &tauri::AppHandle) -> Result<Option<ZoneLayout>, String> {
+    let Some(layout_id) = get_active_zone_layout_id(app.clone())? else {
+        return Ok(None);
+    };
+    get_zone_layout(app.clone(), layout_id)
+}
+
 impl ZoneLayout {
     pub fn get_zone_at_position(&self, x: i32, y: i32, screen: ScreenDimensions) -> Option<&Zone> {
         // Convert screen coordinates to percentage (0-100)

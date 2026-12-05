@@ -1,6 +1,7 @@
 mod autostart;
 mod drag_drop;
 mod hotkeys;
+mod platform;
 mod snapping;
 mod store;
 mod tray;

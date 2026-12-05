@@ -1,7 +1,6 @@
 use crate::drag_drop::overlay::place_window;
-use crate::snapping::common::ScreenDimensions;
+use crate::platform::{Native, Platform};
 use crate::store::zone_layouts::Zone;
-use display_info::DisplayInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -62,19 +61,18 @@ pub struct ScreenInfo {
     pub id: String,
 }
 
+/// The work areas of the connected monitors, the primary monitor first. Zones are
+/// percentages of the work area.
 #[tauri::command]
 pub fn get_all_screens() -> Result<Vec<ScreenInfo>, String> {
-    let screens = DisplayInfo::all().map_err(|e| format!("Failed to get screens: {}", e))?;
-
-    Ok(screens
+    Ok(Native::monitors()
         .into_iter()
-        .enumerate()
-        .map(|(idx, screen)| ScreenInfo {
-            x: screen.x,
-            y: screen.y,
-            width: screen.width,
-            height: screen.height,
-            id: format!("screen-{}", idx),
+        .map(|monitor| ScreenInfo {
+            x: monitor.work_area.x,
+            y: monitor.work_area.y,
+            width: monitor.work_area.width.max(0) as u32,
+            height: monitor.work_area.height.max(0) as u32,
+            id: monitor.id,
         })
         .collect())
 }
@@ -86,7 +84,10 @@ pub fn create_zone_editor_windows(
     layout_name: String,
     zones: Vec<Zone>,
 ) -> Result<(), String> {
-    let screens = DisplayInfo::all().map_err(|e| format!("Failed to get screens: {}", e))?;
+    let monitors = Native::monitors();
+    if monitors.is_empty() {
+        return Err("No monitors found".to_string());
+    }
 
     let mut session = EDITOR.lock().unwrap();
 
@@ -97,8 +98,9 @@ pub fn create_zone_editor_windows(
     session.revision = 0;
     let generation = session.generation;
 
-    for (screen_idx, screen) in screens.iter().enumerate() {
-        let window_label = format!("zone-editor-{}", screen_idx);
+    for monitor in &monitors {
+        let window_label = format!("zone-editor-{}", monitor.id);
+        let screen = monitor.work_area;
         // Each window fetches its data when it loads (get_editor_data)
         session.data.insert(
             window_label,
@@ -110,23 +112,19 @@ pub fn create_zone_editor_windows(
                     "y": screen.y,
                     "width": screen.width,
                     "height": screen.height,
-                    "id": format!("screen-{}", screen_idx),
+                    "id": monitor.id,
                 }
             }),
         );
     }
     drop(session);
 
-    for (screen_idx, screen) in screens.into_iter().enumerate() {
+    for (screen_idx, monitor) in monitors.into_iter().enumerate() {
         let app_handle = app.clone();
         let layout_name_clone = layout_name.clone();
-        let window_label = format!("zone-editor-{}", screen_idx);
-        let screen = ScreenDimensions {
-            x: screen.x,
-            y: screen.y,
-            width: screen.width as i32,
-            height: screen.height as i32,
-        };
+        let window_label = format!("zone-editor-{}", monitor.id);
+        // Zones are percentages of the work area, so the editor covers exactly that
+        let screen = monitor.work_area;
 
         // Windows are created from other threads: creating them while handling a
         // synchronous command can deadlock on Windows
@@ -153,7 +151,7 @@ pub fn create_zone_editor_windows(
             let window = match window_builder.build() {
                 Ok(window) => window,
                 Err(e) => {
-                    eprintln!("Failed to create zone editor window: {}", e);
+                    log::warn!("Failed to create zone editor window: {}", e);
                     return;
                 }
             };
