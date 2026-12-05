@@ -150,13 +150,8 @@ pub fn register_hotkey_action(
     // Don't take a shortcut away from another action
     if let Some(existing) = store.get(&shortcut_key) {
         match parse_stored_action(&existing) {
-            Ok(stored) if stored.action == layout_action => {
-                // Already assigned to this action
-                if !shortcut_manager.is_registered(shortcut) {
-                    shortcut_manager.register(shortcut).map_err(|e| e.to_string())?;
-                }
-                return Ok(());
-            }
+            // Already assigned to this action: still remove any other shortcut it has
+            Ok(stored) if stored.action == layout_action => {}
             Ok(stored) => {
                 let payload: Result<ActionPayload, String> = stored.action.try_into();
                 let name = payload.map(|p| p.action).unwrap_or_default();
@@ -198,17 +193,21 @@ pub fn remove_hotkeys_for_action(app: &tauri::AppHandle, action: &LayoutAction) 
     let store = open_store(app)?;
 
     let mut changed = false;
+    let mut result = Ok(());
     for (shortcut_key, value) in store.entries() {
         if matches!(parse_stored_action(&value), Ok(stored) if &stored.action == action) {
-            store.delete(&shortcut_key);
-            changed = true;
+            // Keep the entry if the shortcut can't be unregistered, so removing it can
+            // be retried
             if let Ok(shortcut) = Shortcut::from_str(&shortcut_key) {
                 if shortcut_manager.is_registered(shortcut) {
-                    shortcut_manager
-                        .unregister(shortcut)
-                        .map_err(|e| e.to_string())?;
+                    if let Err(e) = shortcut_manager.unregister(shortcut) {
+                        result = Err(e.to_string());
+                        continue;
+                    }
                 }
             }
+            store.delete(&shortcut_key);
+            changed = true;
         }
     }
 
@@ -216,7 +215,7 @@ pub fn remove_hotkeys_for_action(app: &tauri::AppHandle, action: &LayoutAction) 
         store.save().map_err(|e| e.to_string())?;
     }
 
-    Ok(())
+    result
 }
 
 #[tauri::command]

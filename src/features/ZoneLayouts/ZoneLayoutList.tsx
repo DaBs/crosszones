@@ -70,6 +70,9 @@ export const ZoneLayoutList: React.FC<ZoneLayoutListProps> = ({
       setDeleteDialogOpen(false);
       setLayoutToDelete(null);
     } catch (error) {
+      // The layout may have been deleted even so (for example if only removing its
+      // hotkeys failed), so show what is stored
+      onRefresh();
       showError('Failed to delete zone layout', error);
       setDeleteDialogOpen(false);
       setLayoutToDelete(null);
