@@ -35,6 +35,17 @@ without a running Tauri app.
 
 ## 2. Platform integration tests (the real cross-platform E2E)
 
+**Windows: in place.** See `src-tauri/src/snapping/windows/tests.rs`. These run as part of
+`cargo test --lib` on `windows-latest` and cover:
+
+- standard and borderless windows snapped through a series of layouts
+- repeated snaps not drifting
+- snapping a maximized window
+- Restore
+
+Not yet covered: non-100% DPI scaling. Runners are fixed at 96 DPI, so the `dpi_scale` branch in
+`snapping/windows` always sees `1.0`.
+
 Each test runs as one process. It creates a real native window, calls the *real* platform entry
 point (`snap_window_with_handle` on Windows, `snap_window_with_element` on macOS), then asks the OS
 where the window actually ended up. This is where past bugs like the DWM border offsets, DPI
@@ -42,7 +53,7 @@ scaling and maximized-window restore would have shown up.
 
 | OS      | Feasibility on GitHub-hosted runners |
 |---------|--------------------------------------|
-| Windows | Good. `windows-latest` has an interactive desktop, so `CreateWindowExW` + `SetWindowPos` + `DwmGetWindowAttribute` all work. Can also vary DPI awareness and test maximized → snapped. |
+| Windows | Done. `windows-latest` has an interactive desktop. Test binaries need the Common Controls v6 manifest, which `build.rs` embeds through the linker. Without it they crash with `STATUS_ENTRYPOINT_NOT_FOUND`. |
 | macOS   | Needs Accessibility (TCC) permission for the test binary. Granting it on hosted runners depends on the runner image and isn't guaranteed. A self-hosted Mac (or a manual `cargo test` locally) may be needed. |
 | Linux   | Xvfb + a light WM, once Linux snapping exists. |
 
