@@ -1,35 +1,113 @@
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 
 use crate::snapping::window_rect::WindowRect;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct WindowState {
-    pub window_rect: WindowRect,
-    pub window_id: String,
+/// How far (in pixels) a window may be from where we last put it and still be
+/// considered untouched. Applications can adjust the size they are given slightly
+/// (for example terminals snapping to their character grid).
+const UNCHANGED_TOLERANCE: i32 = 8;
+
+/// What we remember about a window we snapped, so it can be restored
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapHistory {
+    /// Where the window was before we started snapping it: the target of "Restore"
+    pub restore_rect: WindowRect,
+    /// Where we last put the window
+    pub last_snapped: WindowRect,
 }
 
-impl WindowState {
-    pub fn new(window_id: &str, window_rect: WindowRect) -> Self {
-        Self {
-            window_id: window_id.to_string(),
-            window_rect,
-        }
+fn rects_close(a: WindowRect, b: WindowRect) -> bool {
+    (a.x - b.x).abs() <= UNCHANGED_TOLERANCE
+        && (a.y - b.y).abs() <= UNCHANGED_TOLERANCE
+        && (a.width - b.width).abs() <= UNCHANGED_TOLERANCE
+        && (a.height - b.height).abs() <= UNCHANGED_TOLERANCE
+}
+
+/// The history after snapping a window from `current` to `target`.
+///
+/// Snapping a window repeatedly keeps the rect from before the first snap, so "Restore"
+/// returns the window to where the user had it. If the user moved or resized the window
+/// since we last snapped it, its current rect becomes the new restore point.
+pub fn history_after_snap(
+    history: Option<SnapHistory>,
+    current: WindowRect,
+    target: WindowRect,
+) -> SnapHistory {
+    let restore_rect = match history {
+        Some(history) if rects_close(history.last_snapped, current) => history.restore_rect,
+        _ => current,
+    };
+
+    SnapHistory {
+        restore_rect,
+        last_snapped: target,
     }
 }
 
-static WINDOW_STATE_STORE: LazyLock<Mutex<HashMap<String, WindowState>>> =
+static SNAP_HISTORY: LazyLock<Mutex<HashMap<String, SnapHistory>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub fn get_window_state(window_id: &str) -> Option<WindowState> {
-    WINDOW_STATE_STORE.lock().unwrap().get(window_id).cloned()
+pub fn get_snap_history(window_id: &str) -> Option<SnapHistory> {
+    SNAP_HISTORY.lock().unwrap().get(window_id).copied()
 }
 
-pub fn insert_window_state(window_id: &str, window_state: WindowState) {
-    WINDOW_STATE_STORE
+pub fn set_snap_history(window_id: &str, history: SnapHistory) {
+    SNAP_HISTORY
         .lock()
         .unwrap()
-        .insert(window_id.to_string(), window_state);
+        .insert(window_id.to_string(), history);
+}
+
+pub fn remove_snap_history(window_id: &str) -> Option<SnapHistory> {
+    SNAP_HISTORY.lock().unwrap().remove(window_id)
+}
+
+/// Records where a window actually ended up after a snap. Applications may not accept
+/// the exact rect they were given (minimum sizes, size increments).
+pub fn record_applied_rect(window_id: &str, applied: WindowRect) {
+    if let Some(history) = SNAP_HISTORY.lock().unwrap().get_mut(window_id) {
+        history.last_snapped = applied;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> WindowRect {
+        WindowRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn first_snap_remembers_the_original_rect() {
+        let original = rect(100, 100, 800, 600);
+        let history = history_after_snap(None, original, rect(0, 0, 960, 1080));
+        assert_eq!(history.restore_rect, original);
+        assert_eq!(history.last_snapped, rect(0, 0, 960, 1080));
+    }
+
+    #[test]
+    fn repeated_snaps_keep_the_original_rect() {
+        let original = rect(100, 100, 800, 600);
+        let history = history_after_snap(None, original, rect(0, 0, 960, 1080));
+        let history = history_after_snap(Some(history), rect(0, 0, 960, 1080), rect(960, 0, 960, 1080));
+        // Small adjustments by the application don't count as user changes
+        let history = history_after_snap(Some(history), rect(960, 0, 958, 1078), rect(0, 0, 1920, 1080));
+        assert_eq!(history.restore_rect, original);
+    }
+
+    #[test]
+    fn user_move_since_the_last_snap_becomes_the_restore_point() {
+        let history = history_after_snap(None, rect(100, 100, 800, 600), rect(0, 0, 960, 1080));
+        let moved = rect(300, 200, 700, 500);
+        let history = history_after_snap(Some(history), moved, rect(960, 0, 960, 1080));
+        assert_eq!(history.restore_rect, moved);
+    }
 }

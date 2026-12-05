@@ -5,8 +5,8 @@ use windows::{
         Graphics::{
             Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
             Gdi::{
-                GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromWindow, LOGPIXELSY, MONITORINFO,
-                MONITOR_DEFAULTTONEAREST,
+                GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, LOGPIXELSY,
+                MONITORINFO, MONITOR_DEFAULTTONEAREST,
             },
         },
         System::Threading::GetCurrentProcessId,
@@ -24,6 +24,7 @@ use windows::{
 use super::action::LayoutAction;
 use super::common::{calculate_window_rect, ScreenDimensions};
 use super::window_rect::WindowRect;
+use super::window_state::record_applied_rect;
 
 // Function to snap a window according to the specified layout action
 // Uses the foreground window by default
@@ -91,6 +92,7 @@ fn snap_window_internal(
     // Get the DPI for the monitor
     let monitor_dc = unsafe { GetDC(Some(hwnd)) };
     let monitor_dpi = unsafe { GetDeviceCaps(Some(monitor_dc), LOGPIXELSY) };
+    unsafe { ReleaseDC(Some(hwnd), monitor_dc) };
 
     // Get the DPI for the window
     let dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -159,6 +161,21 @@ fn snap_window_internal(
 
     if !result.is_ok() {
         return Err("Failed to set window position".to_string());
+    }
+
+    // Remember where the window actually ended up (applications may adjust the size),
+    // so a later snap can tell whether the user moved the window in between
+    let mut applied = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut applied) }.is_ok() {
+        record_applied_rect(
+            &window_id,
+            WindowRect {
+                x: applied.left + x_position_offset,
+                y: applied.top + y_position_offset,
+                width: applied.right - applied.left - width_addition,
+                height: applied.bottom - applied.top - height_addition,
+            },
+        );
     }
 
     Ok(())

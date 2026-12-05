@@ -5,8 +5,9 @@ use core_graphics_types::geometry::{CGPoint, CGSize};
 
 use super::action::LayoutAction;
 use super::common::calculate_window_rect;
-use super::common::ScreenDimensions;
 use super::window_rect::WindowRect;
+use super::window_state::record_applied_rect;
+use core_foundation::base::{CFHash, TCFType};
 use crate::window::macos::{get_frontmost_window, get_screen_dimensions_for_window};
 
 // Function to snap a window according to the specified layout action
@@ -16,31 +17,21 @@ pub fn snap_window(
 ) -> Result<(), String> {
     // Get the frontmost window
     let window = get_frontmost_window()?;
-
-    // Get the current window position and size
-    let current_rect = get_window_rect(&window)?;
-
-    // Get screen dimensions
-    let screen_dimensions = get_screen_dimensions_for_window(&window)?;
-
-    let identifier = "blabla";
-    let identifier_string = identifier.to_string();
-
-    // Calculate new position and size based on the action
-    let new_rect = calculate_window_rect(
-        &identifier_string,
-        action,
-        screen_dimensions,
-        Some(current_rect),
-        app_handle.as_ref(),
-    );
-
-    // Apply the new position and size
-    set_window_rect(&window, new_rect)?;
-
-    Ok(())
+    snap_window_with_element(action, app_handle, &window)
 }
 
+/// A stable identifier for a window, used to remember its state between snaps.
+///
+/// Elements obtained separately for the same window are equal (CFEqual), and equal
+/// elements have the same hash, so the owning process and the element's hash identify it.
+fn window_id(window: &AXUIElement) -> String {
+    let mut pid = 0;
+    unsafe {
+        accessibility_sys::AXUIElementGetPid(window.as_concrete_TypeRef(), &mut pid);
+    }
+    let hash = unsafe { CFHash(window.as_CFTypeRef()) };
+    format!("{}-{}", pid, hash)
+}
 
 // Helper function to get window rectangle
 pub(crate) fn get_window_rect(window: &AXUIElement) -> Result<WindowRect, String> {
@@ -93,12 +84,11 @@ pub fn snap_window_with_element(
     // Get screen dimensions
     let screen_dimensions = get_screen_dimensions_for_window(window)?;
 
-    let identifier = "blabla";
-    let identifier_string = identifier.to_string();
+    let window_id = window_id(window);
 
     // Calculate new position and size based on the action
     let new_rect = calculate_window_rect(
-        &identifier_string,
+        &window_id,
         action,
         screen_dimensions,
         Some(current_rect),
@@ -107,6 +97,12 @@ pub fn snap_window_with_element(
 
     // Apply the new position and size
     set_window_rect(window, new_rect)?;
+
+    // Remember where the window actually ended up (applications may adjust the size),
+    // so a later snap can tell whether the user moved the window in between
+    if let Ok(applied) = get_window_rect(window) {
+        record_applied_rect(&window_id, applied);
+    }
 
     Ok(())
 }
