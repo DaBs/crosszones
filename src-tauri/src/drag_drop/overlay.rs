@@ -1,11 +1,14 @@
 use crate::store::settings::SettingsStore;
-use crate::store::zone_layouts::ZoneLayout;
+use crate::store::zone_layouts::{self, ZoneLayout};
 use crate::snapping::common::ScreenDimensions;
 use display_info::DisplayInfo;
 use serde_json;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::LazyLock;
 use std::sync::Mutex;
+use std::thread;
 #[cfg(not(target_os = "windows"))]
 use tauri::{LogicalPosition, LogicalSize};
 #[cfg(target_os = "windows")]
@@ -175,5 +178,121 @@ impl ZoneOverlay {
         }
 
         Ok(())
+    }
+}
+
+/// Requests handled by the overlay worker thread
+enum OverlayCommand {
+    Show {
+        app_handle: tauri::AppHandle,
+        screen: ScreenDimensions,
+        drag_generation: u64,
+    },
+    Hide,
+}
+
+/// Incremented whenever a drag ends, so that requests from that drag are ignored
+static DRAG_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Whether the overlay should currently be shown. Avoids sending a request for every
+/// mouse move.
+static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+static OVERLAY: LazyLock<ZoneOverlay> = LazyLock::new(ZoneOverlay::new);
+
+/// A single thread shows and hides the overlay, so requests are handled in order: a
+/// "show" sent during a drag can never be handled after the "hide" sent when it ended.
+static OVERLAY_WORKER: LazyLock<Mutex<Sender<OverlayCommand>>> = LazyLock::new(|| {
+    let (sender, receiver) = mpsc::channel::<OverlayCommand>();
+    thread::spawn(move || {
+        for command in receiver {
+            match command {
+                OverlayCommand::Show {
+                    app_handle,
+                    screen,
+                    drag_generation,
+                } => {
+                    // Skip requests that are already outdated
+                    if drag_generation != DRAG_GENERATION.load(Ordering::SeqCst)
+                        || !SHOW_REQUESTED.load(Ordering::SeqCst)
+                    {
+                        continue;
+                    }
+                    show_active_layout(&app_handle, screen);
+                }
+                OverlayCommand::Hide => {
+                    let _ = OVERLAY.hide();
+                }
+            }
+        }
+    });
+    Mutex::new(sender)
+});
+
+fn send(command: OverlayCommand) {
+    let _ = OVERLAY_WORKER.lock().unwrap().send(command);
+}
+
+/// Shows the active zone layout on the given screen, unless the user turned the overlay off
+fn show_active_layout(app_handle: &tauri::AppHandle, screen: ScreenDimensions) {
+    // Respect setting: don't show overlay if user disabled visual indicators
+    let show_overlay = SettingsStore::new(app_handle)
+        .ok()
+        .and_then(|s| s.get_show_zone_drag_overlay().ok())
+        .unwrap_or(true);
+    if !show_overlay {
+        return;
+    }
+
+    let Ok(Some(active_layout_id)) = zone_layouts::get_active_zone_layout_id(app_handle.clone())
+    else {
+        return;
+    };
+    let Ok(Some(layout)) = zone_layouts::get_zone_layout(app_handle.clone(), active_layout_id) else {
+        return;
+    };
+
+    if let Err(e) = OVERLAY.show(app_handle, &layout, screen) {
+        eprintln!("Failed to show zone overlay: {}", e);
+    }
+}
+
+/// Whether the overlay has been requested for the current drag
+pub fn is_show_requested() -> bool {
+    SHOW_REQUESTED.load(Ordering::SeqCst)
+}
+
+/// Shows the overlay for the current drag on the given screen. Does nothing if it has
+/// already been requested.
+pub fn request_show(app_handle: &tauri::AppHandle, screen: ScreenDimensions) {
+    if SHOW_REQUESTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    send(OverlayCommand::Show {
+        app_handle: app_handle.clone(),
+        screen,
+        drag_generation: DRAG_GENERATION.load(Ordering::SeqCst),
+    });
+}
+
+/// Hides the overlay during a drag (the modifier key was released)
+pub fn request_hide() {
+    if SHOW_REQUESTED.swap(false, Ordering::SeqCst) {
+        send(OverlayCommand::Hide);
+    }
+}
+
+/// Hides the overlay when a drag ends, and discards requests from that drag
+pub fn end_drag() {
+    DRAG_GENERATION.fetch_add(1, Ordering::SeqCst);
+    let was_requested = SHOW_REQUESTED.swap(false, Ordering::SeqCst);
+    if was_requested {
+        send(OverlayCommand::Hide);
+    }
+}
+
+/// Sends the cursor position to the overlay, for hover effects. Only while it is requested.
+pub fn update_mouse_position(x: i32, y: i32) {
+    if is_show_requested() {
+        let _ = OVERLAY.update_mouse_position(x, y);
     }
 }
