@@ -81,6 +81,9 @@ const SETTINGS_SCHEMA: SettingDefinition[] = [
 export const Settings: React.FC = () => {
   const [settings, setSettings] = useState<SettingsType>({} as SettingsType);
   const [loading, setLoading] = useState(true);
+  // While "start at startup" is being changed or settings are being reset, those
+  // controls are disabled, so the system's state and the stored setting stay in step
+  const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState('');
 
 
@@ -105,18 +108,61 @@ export const Settings: React.FC = () => {
       });
   }, []);
 
-  const handleChange = async (key: SettingsKey, value: boolean | string | number) => {
+  const handleAutoStartChange = async (enabled: boolean) => {
+    setBusy(true);
     try {
       // Apply "start at startup" right away, not only at the next launch. If the system
       // refuses, keep the setting as it was.
-      if (key === 'auto_start') {
-        await (value ? enableAutostart() : disableAutostart());
+      await (enabled ? enableAutostart() : disableAutostart());
+      try {
+        await setSetting('auto_start', enabled);
+      } catch (error) {
+        // Undo the change to the system, so it matches the stored setting again
+        await (enabled ? disableAutostart() : enableAutostart()).catch(() => {});
+        throw error;
       }
+      setSettings(prev => ({ ...prev, auto_start: enabled }) as SettingsType);
+    } catch (error) {
+      showError('Failed to update setting', error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChange = async (key: SettingsKey, value: boolean | string | number) => {
+    if (key === 'auto_start') {
+      await handleAutoStartChange(value as boolean);
+      return;
+    }
+    try {
       await setSetting(key, value);
       setSettings(prev => ({ ...prev, [key]: value }) as SettingsType);
     } catch (error) {
       showError('Failed to update setting', error);
     }
+  };
+
+  const handleReset = async () => {
+    setBusy(true);
+    try {
+      // "Start at startup" is off by default. Turn it off first: if the system refuses,
+      // nothing has been reset yet.
+      await disableAutostart();
+      await resetSettings();
+    } catch (error) {
+      showError('Failed to reset settings', error);
+      setBusy(false);
+      return;
+    }
+
+    // Finish the reset even if one of these steps fails
+    try {
+      await invoke('clear_all_hotkeys');
+    } catch (error) {
+      showError('Failed to clear hotkeys', error);
+    }
+    await loadSettings();
+    setBusy(false);
   };
 
   const settingsByCategory = SETTINGS_SCHEMA.reduce((acc, setting) => {
@@ -168,6 +214,7 @@ export const Settings: React.FC = () => {
                   ) : (
                     <Checkbox
                       checked={(setting.key === 'show_zone_drag_overlay' ? (settings[setting.key] ?? true) : settings[setting.key]) as boolean}
+                      disabled={setting.key === 'auto_start' && busy}
                       onCheckedChange={(checked) => handleChange(setting.key, setting.type === 'boolean' ? checked as boolean : checked as string)}
                     />
                   )}
@@ -179,18 +226,8 @@ export const Settings: React.FC = () => {
         <div className="flex items-center justify-between">
           <Button 
             variant="outline" 
-            onClick={async () => {
-              try {
-                await resetSettings();
-                // "Start at startup" is off by default
-                await disableAutostart();
-                await loadSettings();
-                // Also clear all hotkeys
-                await invoke('clear_all_hotkeys');
-              } catch (error) {
-                showError('Failed to reset settings', error);
-              }
-            }}
+            disabled={busy}
+            onClick={handleReset}
           >
             Reset settings
           </Button>
