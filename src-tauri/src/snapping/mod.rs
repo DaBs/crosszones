@@ -1,5 +1,6 @@
 pub mod action;
 pub mod common;
+pub mod geometry;
 pub mod window_rect;
 pub mod window_state;
 
