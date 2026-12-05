@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 use crate::snapping::action::LayoutAction;
 use crate::snapping::window_rect::WindowRect;
 use crate::snapping::window_state::{get_window_state, insert_window_state, WindowState};
-use crate::store::zone_layouts;
+use crate::store::zone_layouts::{self, Zone};
 
 /// Represents screen dimensions
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -16,7 +15,7 @@ pub struct ScreenDimensions {
 }
 
 /// Ensures a window stays within screen boundaries
-fn constrain_to_screen(rect: WindowRect, screen: ScreenDimensions) -> WindowRect {
+pub(crate) fn constrain_to_screen(rect: WindowRect, screen: ScreenDimensions) -> WindowRect {
     WindowRect {
         x: rect.x.max(0).min(screen.width + screen.x),
         y: rect.y.max(0).min(screen.height + screen.y),
@@ -32,6 +31,34 @@ pub fn calculate_window_rect(
     screen: ScreenDimensions,
     current_rect: Option<WindowRect>,
     app_handle: Option<&tauri::AppHandle>,
+) -> WindowRect {
+    let zone_lookup = |zone_number: u32| -> Option<Zone> {
+        let app = app_handle?;
+        let active_layout_id = zone_layouts::get_active_zone_layout_id(app.clone()).ok()??;
+        let layout = zone_layouts::get_zone_layout(app.clone(), active_layout_id).ok()??;
+        layout.zones.into_iter().find(|z| z.number == zone_number)
+    };
+    calculate_window_rect_with_zones(window_id, action, screen, current_rect, &zone_lookup)
+}
+
+/// Convert a percentage-based zone (0-100) to a rect relative to the screen's origin.
+pub fn zone_to_rect(zone: &Zone, screen: ScreenDimensions) -> WindowRect {
+    WindowRect {
+        x: ((zone.x / 100.0) * screen.width as f64) as i32,
+        y: ((zone.y / 100.0) * screen.height as f64) as i32,
+        width: ((zone.width / 100.0) * screen.width as f64) as i32,
+        height: ((zone.height / 100.0) * screen.height as f64) as i32,
+    }
+}
+
+/// Same as [`calculate_window_rect`], but with the active-layout zone lookup injected so the
+/// geometry can be tested without a running Tauri app.
+pub fn calculate_window_rect_with_zones(
+    window_id: &str,
+    action: LayoutAction,
+    screen: ScreenDimensions,
+    current_rect: Option<WindowRect>,
+    zone_lookup: &dyn Fn(u32) -> Option<Zone>,
 ) -> WindowRect {
     // Default to full screen if no current rect is provided
     let current = current_rect.unwrap_or(WindowRect {
@@ -305,34 +332,9 @@ pub fn calculate_window_rect(
         },
         // Zone-based actions
         LayoutAction::ApplyZone(zone_number) => {
-            // Try to load active zone layout and apply zone
-            if let Some(app) = app_handle {
-                if let Ok(Some(active_layout_id)) =
-                    zone_layouts::get_active_zone_layout_id(app.clone())
-                {
-                    if let Ok(Some(layout)) =
-                        zone_layouts::get_zone_layout(app.clone(), active_layout_id)
-                    {
-                        // Find the zone with matching number
-                        if let Some(zone) =
-                            layout.zones.iter().find(|z| z.number == zone_number as u32)
-                        {
-                            // Convert percentage-based zone coordinates to screen coordinates
-                            // Zone coordinates are 0-100, convert to screen pixels
-                            let zone_x = (zone.x / 100.0) * screen.width as f64;
-                            let zone_y = (zone.y / 100.0) * screen.height as f64;
-                            let zone_width = (zone.width / 100.0) * screen.width as f64;
-                            let zone_height = (zone.height / 100.0) * screen.height as f64;
-
-                            return WindowRect {
-                                x: zone_x as i32,
-                                y: zone_y as i32,
-                                width: zone_width as i32,
-                                height: zone_height as i32,
-                            };
-                        }
-                    }
-                }
+            if let Some(zone) = zone_lookup(zone_number) {
+                // NOTE: returns early, skipping the screen-origin offset and constraints below.
+                return zone_to_rect(&zone, screen);
             }
             // If we can't apply zone, return current position unchanged
             current
@@ -359,3 +361,7 @@ pub fn calculate_window_rect(
 
     result
 }
+
+#[cfg(test)]
+#[path = "common_tests.rs"]
+mod tests;
