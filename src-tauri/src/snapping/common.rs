@@ -122,7 +122,7 @@ pub fn calculate_window_rect(
     }
 
     let zone = match action {
-        LayoutAction::ApplyZone(zone_number) => find_active_zone(app_handle, zone_number),
+        LayoutAction::ApplyZone { zone_number } => find_active_zone(app_handle, zone_number),
         _ => None,
     };
 

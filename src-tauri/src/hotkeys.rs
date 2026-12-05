@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use crate::snapping::action::{
-    parse_stored_action, serialize_stored_action, ActionPayload, LayoutAction,
+    parse_stored_action, serialize_stored_action, LayoutAction,
 };
 use crate::snapping::snap_window;
 use crate::store::hotkeys::HOTKEYS_STORE_NAME;
@@ -50,7 +50,7 @@ pub fn load_hotkeys(app: tauri::AppHandle) {
         };
 
         if stored.is_legacy {
-            match serialize_stored_action(stored.action) {
+            match serialize_stored_action(&stored.action) {
                 Ok(action_str) => {
                     store.set(shortcut_str.clone(), action_str);
                     migrated = true;
@@ -81,7 +81,7 @@ fn handle_hotkey(app: &tauri::AppHandle, hotkey: &Shortcut) -> Result<(), String
 
     // Handle ActivateLayout action separately
     match &layout_action {
-        LayoutAction::ActivateLayout(layout_id) => {
+        LayoutAction::ActivateLayout { layout_id } => {
             let _ = zone_layouts::set_active_zone_layout_id(
                 app.clone(),
                 Some(layout_id.clone()),
@@ -137,11 +137,11 @@ pub fn setup(app_handle: &tauri::AppHandle) {
 pub fn register_hotkey_action(
     app: tauri::AppHandle,
     shortcut: String,
-    action: ActionPayload,
+    action: LayoutAction,
 ) -> Result<(), String> {
     let shortcut = Shortcut::from_str(&shortcut).map_err(|e| e.to_string())?;
-    let layout_action: LayoutAction = action.try_into()?;
-    let action_str = serialize_stored_action(layout_action.clone())?;
+    let layout_action = action;
+    let action_str = serialize_stored_action(&layout_action)?;
     let shortcut_key = shortcut.to_string();
 
     let shortcut_manager = app.global_shortcut();
@@ -153,9 +153,10 @@ pub fn register_hotkey_action(
             // Already assigned to this action: still remove any other shortcut it has
             Ok(stored) if stored.action == layout_action => {}
             Ok(stored) => {
-                let payload: Result<ActionPayload, String> = stored.action.try_into();
-                let name = payload.map(|p| p.action).unwrap_or_default();
-                return Err(format!("This shortcut is already assigned to \"{}\"", name));
+                return Err(format!(
+                    "This shortcut is already assigned to \"{}\"",
+                    stored.action.name()
+                ));
             }
             // An unreadable entry doesn't belong to any action: it can be replaced
             Err(_) => {}
@@ -219,9 +220,8 @@ pub fn remove_hotkeys_for_action(app: &tauri::AppHandle, action: &LayoutAction) 
 }
 
 #[tauri::command]
-pub fn unregister_hotkey_action(app: tauri::AppHandle, action: ActionPayload) -> Result<(), String> {
-    let layout_action: LayoutAction = action.try_into()?;
-    remove_hotkeys_for_action(&app, &layout_action)
+pub fn unregister_hotkey_action(app: tauri::AppHandle, action: LayoutAction) -> Result<(), String> {
+    remove_hotkeys_for_action(&app, &action)
 }
 
 #[tauri::command]
@@ -234,7 +234,7 @@ pub fn get_all_hotkeys(app: tauri::AppHandle) -> Result<Vec<(String, String)>, S
         .into_iter()
         .filter_map(|(shortcut, value)| {
             let stored = parse_stored_action(&value).ok()?;
-            let action_str = serialize_stored_action(stored.action).ok()?;
+            let action_str = serialize_stored_action(&stored.action).ok()?;
             Some((shortcut, action_str))
         })
         .collect();

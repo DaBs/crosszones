@@ -126,7 +126,7 @@ pub fn delete_zone_layout(app: tauri::AppHandle, layout_id: String) -> Result<()
         set_active_zone_layout_id(app.clone(), None)?;
         let _ = app.emit("active-layout-changed", None::<String>);
     }
-    crate::hotkeys::remove_hotkeys_for_action(&app, &LayoutAction::ActivateLayout(layout_id))?;
+    crate::hotkeys::remove_hotkeys_for_action(&app, &LayoutAction::ActivateLayout { layout_id })?;
 
     Ok(())
 }

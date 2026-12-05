@@ -346,7 +346,7 @@ pub fn relative_target_rect(
             height: screen.height,
         },
         // Zone coordinates are percentages (0-100) of the screen
-        LayoutAction::ApplyZone(_) => {
+        LayoutAction::ApplyZone { .. } => {
             let zone = zone?;
             WindowRect {
                 x: ((zone.x / 100.0) * screen.width as f64) as i32,
@@ -358,7 +358,7 @@ pub fn relative_target_rect(
         LayoutAction::Restore
         | LayoutAction::NextDisplay
         | LayoutAction::PreviousDisplay
-        | LayoutAction::ActivateLayout(_) => return None,
+        | LayoutAction::ActivateLayout { .. } => return None,
     };
 
     Some(rect)
@@ -437,16 +437,16 @@ mod tests {
             width: 50.0,
             height: 100.0,
         };
-        let result = snap(LayoutAction::ApplyZone(1), RIGHT, rect(2000, 100, 800, 600), Some(zone));
+        let result = snap(LayoutAction::ApplyZone { zone_number: 1 }, RIGHT, rect(2000, 100, 800, 600), Some(zone));
         assert_eq!(result, Some(rect(2880, 0, 960, 1080)));
 
-        let result = snap(LayoutAction::ApplyZone(1), TOP_TASKBAR, rect(10, 100, 800, 600), Some(zone));
+        let result = snap(LayoutAction::ApplyZone { zone_number: 1 }, TOP_TASKBAR, rect(10, 100, 800, 600), Some(zone));
         assert_eq!(result, Some(rect(960, 40, 960, 1040)));
     }
 
     #[test]
     fn missing_zone_produces_no_target() {
-        let result = snap(LayoutAction::ApplyZone(3), PRIMARY, rect(10, 10, 100, 100), None);
+        let result = snap(LayoutAction::ApplyZone { zone_number: 3 }, PRIMARY, rect(10, 10, 100, 100), None);
         assert_eq!(result, None);
     }
 
@@ -504,7 +504,7 @@ mod tests {
             LayoutAction::Restore,
             LayoutAction::NextDisplay,
             LayoutAction::PreviousDisplay,
-            LayoutAction::ActivateLayout("layout".to_string()),
+            LayoutAction::ActivateLayout { layout_id: "layout".to_string() },
         ] {
             assert_eq!(snap(action, PRIMARY, rect(10, 10, 100, 100), None), None);
         }
@@ -519,7 +519,7 @@ mod tests {
             height: 1e20,
         };
         let relative =
-            relative_target_rect(&LayoutAction::ApplyZone(1), RIGHT, rect(0, 0, 800, 600), Some(zone))
+            relative_target_rect(&LayoutAction::ApplyZone { zone_number: 1 }, RIGHT, rect(0, 0, 800, 600), Some(zone))
                 .unwrap();
         let target = constrain_to_screen(to_absolute(relative, RIGHT), RIGHT);
         assert_eq!(target, rect(1920 + 960, 0, 960, 1080));

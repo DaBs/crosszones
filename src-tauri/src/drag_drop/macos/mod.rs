@@ -424,7 +424,7 @@ fn handle_drop(app_handle: &AppHandle, window: &AXUIElement, x: i32, y: i32) -> 
     let zone = layout.get_zone_at_position(x, y, screen);
     if let Some(zone) = zone {
         // Snap window to zone using the specific window element we tracked during drag
-        let action = LayoutAction::ApplyZone(zone.number);
+        let action = LayoutAction::ApplyZone { zone_number: zone.number };
         snap_window_with_element(action, Some(app_handle.clone()), window)?;
     }
 
