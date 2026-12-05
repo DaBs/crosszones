@@ -24,7 +24,7 @@ use crate::drag_drop::overlay;
 use crate::snapping::action::LayoutAction;
 use crate::snapping::window_rect::WindowRect;
 use crate::snapping::windows::snap_window_with_handle;
-use crate::drag_drop::move_detection::MoveDetector;
+use crate::drag_drop::move_detection::{moved_between, MoveDetector};
 use crate::window::windows::get_screen_dimensions_for_window;
 
 /// State of the current left-button press, from button down to button up
@@ -37,7 +37,7 @@ struct DragState {
     detector: MoveDetector,
     /// True once the window has been seen moving
     moving: bool,
-    /// True if the zone modifier was held at some point while the window was moving
+    /// True if the zone modifier was held at some point during the drag
     modifier_pressed: bool,
     /// True if we made the window topmost (so we must undo it when the drag ends)
     made_topmost: bool,
@@ -264,6 +264,13 @@ fn handle_mouse_move(app_handle: &AppHandle, x: i32, y: i32) {
         };
         let hwnd = HWND(drag.hwnd as *mut _);
 
+        // Remember the modifier even before the window is seen moving: with "show window
+        // contents while dragging" turned off, the window only moves when the button is
+        // released, and the user may let go of the modifier first
+        if !drag.modifier_pressed && is_modifier_pressed(&modifier_key) {
+            drag.modifier_pressed = true;
+        }
+
         if !drag.moving {
             match get_window_rect(hwnd) {
                 Some(rect) if drag.detector.observe(rect) => drag.moving = true,
@@ -320,6 +327,7 @@ fn handle_left_button_up(app_handle: &AppHandle, x: i32, y: i32) {
     let hwnd_value = drag.hwnd;
     let was_moving = drag.moving;
     let start_rect = drag.start_rect;
+    let mut detector = drag.detector;
 
     // Let Windows process the button up event normally,
     // then handle the drop asynchronously after Windows has finished
@@ -332,8 +340,10 @@ fn handle_left_button_up(app_handle: &AppHandle, x: i32, y: i32) {
 
         // Without a window move this was a click (or a drag inside the window): don't snap
         if !was_moving {
+            // The window may have been restored to another size since it was last seen,
+            // so also compare it with where it started
             let moved = get_window_rect(hwnd)
-                .map(|rect| MoveDetector::new(Some(start_rect)).observe(rect))
+                .map(|rect| detector.observe(rect) || moved_between(start_rect, rect))
                 .unwrap_or(false);
             if !moved {
                 return;

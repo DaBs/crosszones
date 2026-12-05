@@ -186,13 +186,16 @@ enum OverlayCommand {
     Show {
         app_handle: tauri::AppHandle,
         screen: ScreenDimensions,
-        drag_generation: u64,
+        request: u64,
     },
     Hide,
 }
 
-/// Incremented whenever a drag ends, so that requests from that drag are ignored
-static DRAG_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Incremented by every show and hide request, so a "show" that was followed by another
+/// request (including one from a later drag) is skipped
+static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+/// The latest cursor position, sent to the overlay when it is shown
+static LAST_CURSOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 /// Whether the overlay should currently be shown. Avoids sending a request for every
 /// mouse move.
 static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -209,15 +212,19 @@ static OVERLAY_WORKER: LazyLock<Mutex<Sender<OverlayCommand>>> = LazyLock::new(|
                 OverlayCommand::Show {
                     app_handle,
                     screen,
-                    drag_generation,
+                    request,
                 } => {
                     // Skip requests that are already outdated
-                    if drag_generation != DRAG_GENERATION.load(Ordering::SeqCst)
+                    if request != REQUEST_SEQUENCE.load(Ordering::SeqCst)
                         || !SHOW_REQUESTED.load(Ordering::SeqCst)
                     {
                         continue;
                     }
                     show_active_layout(&app_handle, screen);
+                    // The cursor may have moved to another zone while the overlay was hidden
+                    if let Some((x, y)) = *LAST_CURSOR.lock().unwrap() {
+                        let _ = OVERLAY.update_mouse_position(x, y);
+                    }
                 }
                 OverlayCommand::Hide => {
                     let _ = OVERLAY.hide();
@@ -270,28 +277,31 @@ pub fn request_show(app_handle: &tauri::AppHandle, screen: ScreenDimensions) {
     send(OverlayCommand::Show {
         app_handle: app_handle.clone(),
         screen,
-        drag_generation: DRAG_GENERATION.load(Ordering::SeqCst),
+        request: REQUEST_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1,
     });
 }
 
 /// Hides the overlay during a drag (the modifier key was released)
 pub fn request_hide() {
     if SHOW_REQUESTED.swap(false, Ordering::SeqCst) {
+        REQUEST_SEQUENCE.fetch_add(1, Ordering::SeqCst);
         send(OverlayCommand::Hide);
     }
 }
 
 /// Hides the overlay when a drag ends, and discards requests from that drag
 pub fn end_drag() {
-    DRAG_GENERATION.fetch_add(1, Ordering::SeqCst);
-    let was_requested = SHOW_REQUESTED.swap(false, Ordering::SeqCst);
-    if was_requested {
+    REQUEST_SEQUENCE.fetch_add(1, Ordering::SeqCst);
+    *LAST_CURSOR.lock().unwrap() = None;
+    if SHOW_REQUESTED.swap(false, Ordering::SeqCst) {
         send(OverlayCommand::Hide);
     }
 }
 
-/// Sends the cursor position to the overlay, for hover effects. Only while it is requested.
+/// Sends the cursor position to the overlay, for hover effects, while it is requested.
+/// The position is remembered for when the overlay is shown.
 pub fn update_mouse_position(x: i32, y: i32) {
+    *LAST_CURSOR.lock().unwrap() = Some((x, y));
     if is_show_requested() {
         let _ = OVERLAY.update_mouse_position(x, y);
     }
