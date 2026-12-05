@@ -18,6 +18,21 @@ struct EditorSession {
     data: HashMap<String, serde_json::Value>,
     /// The latest zones from the editor
     zones: Vec<Zone>,
+    /// Incremented whenever the zones change, so editor windows can tell which of the
+    /// updates they receive is the latest
+    revision: u64,
+}
+
+/// Sent to the editor windows (and the layout details screen) when the zones change
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ZonesUpdate<'a> {
+    zones: &'a [Zone],
+    revision: u64,
+    /// The label of the editor window that made the change
+    source: &'a str,
+    /// The source window's identifier for the change
+    request_id: u64,
 }
 
 impl EditorSession {
@@ -79,6 +94,7 @@ pub fn create_zone_editor_windows(
     // doesn't notify listeners that the editor was closed.
     session.close();
     session.zones = zones.clone();
+    session.revision = 0;
     let generation = session.generation;
 
     for (screen_idx, screen) in screens.iter().enumerate() {
@@ -89,7 +105,6 @@ pub fn create_zone_editor_windows(
             serde_json::json!({
                 "layoutId": layout_id,
                 "layoutName": layout_name,
-                "zones": zones,
                 "screen": {
                     "x": screen.x,
                     "y": screen.y,
@@ -167,15 +182,19 @@ pub fn create_zone_editor_windows(
     Ok(())
 }
 
-/// The data for the editor window that calls this, or None if the editor is closed
+/// The data for the editor window that calls this, or None if the editor is closed.
+///
+/// It holds the current zones, which other editor windows may already have changed.
 #[tauri::command]
 pub fn get_editor_data(webview_window: WebviewWindow) -> Option<serde_json::Value> {
-    EDITOR
-        .lock()
-        .unwrap()
-        .data
-        .get(webview_window.label())
-        .cloned()
+    let session = EDITOR.lock().unwrap();
+    let mut data = session.data.get(webview_window.label())?.clone();
+    if let Some(object) = data.as_object_mut() {
+        object.insert("windowLabel".into(), webview_window.label().into());
+        object.insert("zones".into(), serde_json::to_value(&session.zones).ok()?);
+        object.insert("revision".into(), session.revision.into());
+    }
+    Some(data)
 }
 
 #[tauri::command]
@@ -187,25 +206,36 @@ pub fn destroy_all_editor_windows(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 /// Stores the zones of an editor window and shares them with the other editor windows
-/// and the layout details screen
+/// and the layout details screen.
+///
+/// `request_id` identifies the change for the window that made it: it is sent back with
+/// the update, so the window can recognise its own changes.
 #[tauri::command]
 pub fn store_editor_zones(
     app: tauri::AppHandle,
     webview_window: WebviewWindow,
     zones: Vec<Zone>,
+    request_id: Option<u64>,
 ) -> Result<(), String> {
-    {
-        let mut session = EDITOR.lock().unwrap();
-        // Ignore editor windows of a closed editor, and windows whose zones haven't
-        // loaded yet (the editor always has at least one zone)
-        if zones.is_empty() || !session.is_open_in(&webview_window) {
-            return Ok(());
-        }
-        session.zones = zones.clone();
+    let mut session = EDITOR.lock().unwrap();
+    // Ignore editor windows of a closed editor, and windows whose zones haven't
+    // loaded yet (the editor always has at least one zone)
+    if zones.is_empty() || !session.is_open_in(&webview_window) {
+        return Ok(());
     }
+    session.zones = zones;
+    session.revision += 1;
 
-    // Emit event to notify listeners that zones have been updated
-    let _ = app.emit("zones-updated", &zones);
+    // Notify while holding the lock, so updates are sent in revision order
+    let _ = app.emit(
+        "zones-updated",
+        ZonesUpdate {
+            zones: &session.zones,
+            revision: session.revision,
+            source: webview_window.label(),
+            request_id: request_id.unwrap_or(0),
+        },
+    );
 
     Ok(())
 }
@@ -217,7 +247,7 @@ pub fn close_editor_windows(
     zones: Vec<Zone>,
 ) -> Result<(), String> {
     // Store zones before closing
-    store_editor_zones(app.clone(), webview_window, zones)?;
+    store_editor_zones(app.clone(), webview_window, zones, None)?;
 
     // Close all windows
     destroy_all_editor_windows(app.clone())

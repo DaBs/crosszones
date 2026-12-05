@@ -16,8 +16,24 @@ interface ScreenInfo {
 interface EditorData {
   layoutId: string;
   layoutName: string;
+  /** The current zones of the editor, which other editor windows may have changed */
   zones: Zone[];
   screen: ScreenInfo;
+  /** The label of this window */
+  windowLabel: string;
+  /** The revision of `zones` */
+  revision: number;
+}
+
+/** A change to the zones, made in one of the editor windows */
+interface ZonesUpdate {
+  zones: Zone[];
+  /** Increases with every change, in the order the changes were stored */
+  revision: number;
+  /** The label of the window that made the change */
+  source: string;
+  /** The source window's identifier for the change */
+  requestId: number;
 }
 
 function createDefaultZone(): Zone {
@@ -37,10 +53,21 @@ export function useZoneEditor() {
   const [splitMode, setSplitMode] = useState<'horizontal' | 'vertical'>('horizontal');
   const zonesStateRef = useRef<Zone[]>([]);
   const editorDataRef = useRef<EditorData | null>(null);
-  // Zones (as JSON) this window stored, whose zones-updated echo it should ignore
-  const sentZonesRef = useRef<Set<string>>(new Set());
-  // Zones (as JSON) received from another editor window, which don't need storing again
-  const receivedZonesRef = useRef<string | null>(null);
+  // The latest revision of the zones this window has seen
+  const revisionRef = useRef(0);
+  // The identifier of the latest change this window stored
+  const requestIdRef = useRef(0);
+  // Whether a change from another window replaced this window's zones since it last
+  // stored a change of its own
+  const overriddenRef = useRef(false);
+  // Zones this window was given (the array itself), which don't need storing again.
+  // Compared by identity, so a later local edit with the same content is still stored.
+  const receivedZonesRef = useRef<Zone[] | null>(null);
+
+  const applyReceivedZones = (received: Zone[]) => {
+    receivedZonesRef.current = received;
+    setZones(received);
+  };
 
   // Keep zonesStateRef in sync with zones
   useEffect(() => {
@@ -52,12 +79,14 @@ export function useZoneEditor() {
     // Only store if we have zones and editor data (meaning editor is open)
     if (zones.length === 0 || !editorData) return;
 
-    const zonesJson = JSON.stringify(zones);
-    if (zonesJson === receivedZonesRef.current) return;
+    if (zones === receivedZonesRef.current) {
+      receivedZonesRef.current = null;
+      return;
+    }
 
-    sentZonesRef.current.add(zonesJson);
-    invoke('store_editor_zones', { zones }).catch((error) => {
-      sentZonesRef.current.delete(zonesJson);
+    const requestId = ++requestIdRef.current;
+    overriddenRef.current = false;
+    invoke('store_editor_zones', { zones, requestId }).catch((error) => {
       showError('Failed to store editor zones', error);
     });
   }, [zones, editorData]);
@@ -72,8 +101,18 @@ export function useZoneEditor() {
         if (cancelled || !data) return;
         editorDataRef.current = data;
         setEditorData(data);
-        // If no zones, create a default fullscreen zone
-        setZones(data.zones.length === 0 ? [createDefaultZone()] : data.zones);
+
+        // A change from another window may have arrived while this was loading
+        if (data.revision < revisionRef.current) return;
+        revisionRef.current = data.revision;
+
+        if (data.zones.length === 0) {
+          // Start with a fullscreen zone, which is stored like any other change
+          setZones([createDefaultZone()]);
+        } else {
+          // Not changed by this window: don't store it again
+          applyReceivedZones(data.zones);
+        }
       })
       .catch((error) => {
         showError('Failed to load the zone editor', error);
@@ -89,15 +128,24 @@ export function useZoneEditor() {
     let disposed = false;
     let unlisten: (() => void) | null = null;
 
-    listen<Zone[]>('zones-updated', (event) => {
-      const zonesJson = JSON.stringify(event.payload);
+    listen<ZonesUpdate>('zones-updated', (event) => {
+      const update = event.payload;
 
-      // The echo of a change made in this window
-      if (sentZonesRef.current.delete(zonesJson)) return;
-      if (zonesJson === JSON.stringify(zonesStateRef.current)) return;
+      // Updates arrive in order, but this window may already have loaded a later revision
+      if (update.revision <= revisionRef.current) return;
+      revisionRef.current = update.revision;
 
-      receivedZonesRef.current = zonesJson;
-      setZones(event.payload);
+      if (update.source === editorDataRef.current?.windowLabel) {
+        // A change this window made. Its zones already show it, unless a change from
+        // another window replaced them in the meantime: then this, the latest change,
+        // has to be shown again. Earlier changes are followed by later ones.
+        if (update.requestId !== requestIdRef.current || !overriddenRef.current) return;
+        overriddenRef.current = false;
+      } else {
+        overriddenRef.current = true;
+      }
+
+      applyReceivedZones(update.zones);
     }).then((fn) => {
       if (disposed) {
         fn();

@@ -47,8 +47,8 @@ export const ZoneLayoutEditor: React.FC<ZoneLayoutEditorProps> = ({
     let disposed = false;
     let unlistenFn: (() => void) | null = null;
 
-    listen<Zone[]>('zones-updated', (event) => {
-      setCurrentZones(event.payload);
+    listen<{ zones: Zone[] }>('zones-updated', (event) => {
+      setCurrentZones(event.payload.zones);
     }).then((unlisten) => {
       // The effect may have been cleaned up while the listener was being registered
       if (disposed) {
