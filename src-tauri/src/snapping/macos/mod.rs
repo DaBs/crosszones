@@ -43,7 +43,7 @@ pub fn snap_window(
 
 
 // Helper function to get window rectangle
-fn get_window_rect(window: &AXUIElement) -> Result<WindowRect, String> {
+pub(crate) fn get_window_rect(window: &AXUIElement) -> Result<WindowRect, String> {
     let size = window
         .attribute(&AXAttribute::size())
         .map_err(|e| e.to_string())?
