@@ -1,55 +1,96 @@
 name: 'release'
 
-# Triggered by pushing a version tag, e.g. via `npm run release:patch`.
-# Creates a draft release with generated notes, builds every platform into it,
-# and publishes it once all builds have succeeded.
+# Run from the Actions tab: "release" -> "Run workflow".
+# Works out the next version from the latest crosszones-v* tag, tags the
+# selected commit, creates a draft release with generated notes, builds every
+# platform into it, and publishes it once all builds have succeeded.
+#
+# The version lives in the tags; package.json on main stays at 0.0.0 and the
+# real version is stamped in at build time.
 on:
-  push:
-    tags:
-      - 'crosszones-v*'
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Existing tag to (re)build, e.g. crosszones-v0.2.1'
-        required: true
+      bump:
+        description: 'Version bump'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: 'Exact version instead (optional, e.g. 1.0.0). Overrides bump.'
+        required: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
-  create-release:
+  prepare:
     runs-on: ubuntu-latest
     outputs:
-      release_id: ${{ steps.create.outputs.release_id }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release_id: ${{ steps.release.outputs.release_id }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          fetch-depth: 0
 
-      - name: check tag matches package.json version
+      - name: work out version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXPLICIT: ${{ inputs.version }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          if [ "$TAG" != "crosszones-v$VERSION" ]; then
-            echo "::error::Tag $TAG does not match package.json version $VERSION"
-            exit 1
+          LATEST=$(git tag -l 'crosszones-v*' --sort=-v:refname | head -n1)
+          echo "Latest tag: ${LATEST:-none}"
+          if [ -n "$EXPLICIT" ]; then
+            VERSION="${EXPLICIT#v}"
+          else
+            IFS=. read -r MAJOR MINOR PATCH <<< "${LATEST#crosszones-v}"
+            MAJOR=${MAJOR:-0}; MINOR=${MINOR:-0}; PATCH=${PATCH%%-*}; PATCH=${PATCH:-0}
+            case "$BUMP" in
+              major) VERSION="$((MAJOR + 1)).0.0" ;;
+              minor) VERSION="$MAJOR.$((MINOR + 1)).0" ;;
+              *)     VERSION="$MAJOR.$MINOR.$((PATCH + 1))" ;;
+            esac
           fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a plain X.Y.Z version"; exit 1
+          fi
+          TAG="crosszones-v$VERSION"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG already exists"; exit 1
+          fi
+          echo "Releasing $VERSION from $(git rev-parse --short HEAD)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: tag commit
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          git push origin "$TAG"
 
       - name: create draft release
-        id: create
+        id: release
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION=${TAG#crosszones-v}
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "CrossZones v$VERSION" --generate-notes
-          fi
-          echo "release_id=$(gh api repos/$GITHUB_REPOSITORY/releases --jq ".[] | select(.tag_name == \"$TAG\") | .id")" >> "$GITHUB_OUTPUT"
+          gh release create "$TAG" --verify-tag --draft \
+            --title "CrossZones v$VERSION" --generate-notes
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+          echo "release_id=$ID" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: create-release
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -67,13 +108,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.prepare.outputs.tag }}
 
       - name: setup node
         uses: actions/setup-node@v4
         with:
           node-version: lts/*
           cache: npm
+
+      - name: stamp version
+        shell: bash
+        run: |
+          npm pkg set version=${{ needs.prepare.outputs.version }}
+          node scripts/sync-version.mjs
 
       - name: install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -100,12 +147,12 @@ jobs:
 
       - uses: tauri-apps/tauri-action@v0
         with:
-          releaseId: ${{ needs.create-release.outputs.release_id }}
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           args: ${{ matrix.args }}
 
-  publish-release:
-    needs: [create-release, build]
+  publish:
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     steps:
       - name: publish release
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+        run: gh release edit "${{ needs.prepare.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

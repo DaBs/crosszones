@@ -1,5 +1,5 @@
 // Copies the version from package.json into src-tauri/Cargo.toml and Cargo.lock.
-// Runs automatically from `npm version` (see the "version" script in package.json).
+// The release workflow runs this after stamping the release version into package.json.
 // tauri.conf.json reads its version straight from package.json.
 import { readFileSync, writeFileSync } from "node:fs";
 
