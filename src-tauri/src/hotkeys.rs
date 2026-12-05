@@ -192,16 +192,14 @@ pub fn register_hotkey_action(
     Ok(())
 }
 
-#[tauri::command]
-pub fn unregister_hotkey_action(app: tauri::AppHandle, action: ActionPayload) -> Result<(), String> {
+/// Removes every shortcut assigned to an action
+pub fn remove_hotkeys_for_action(app: &tauri::AppHandle, action: &LayoutAction) -> Result<(), String> {
     let shortcut_manager = app.global_shortcut();
-    let store = open_store(&app)?;
-    let layout_action: LayoutAction = action.try_into()?;
+    let store = open_store(app)?;
 
-    // Remove every shortcut that maps to this action
     let mut changed = false;
     for (shortcut_key, value) in store.entries() {
-        if matches!(parse_stored_action(&value), Ok(stored) if stored.action == layout_action) {
+        if matches!(parse_stored_action(&value), Ok(stored) if &stored.action == action) {
             store.delete(&shortcut_key);
             changed = true;
             if let Ok(shortcut) = Shortcut::from_str(&shortcut_key) {
@@ -219,6 +217,12 @@ pub fn unregister_hotkey_action(app: tauri::AppHandle, action: ActionPayload) ->
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub fn unregister_hotkey_action(app: tauri::AppHandle, action: ActionPayload) -> Result<(), String> {
+    let layout_action: LayoutAction = action.try_into()?;
+    remove_hotkeys_for_action(&app, &layout_action)
 }
 
 #[tauri::command]

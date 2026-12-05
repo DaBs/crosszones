@@ -28,7 +28,7 @@ export function useActiveLayout() {
     let isMounted = true;
 
     const setupListener = async () => {
-      const unlisten = await listen<string>('active-layout-changed', (event) => {
+      const unlisten = await listen<string | null>('active-layout-changed', (event) => {
         if (isMounted) {
           setActiveLayoutId(event.payload);
         }
